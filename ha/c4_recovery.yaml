@@ -10,11 +10,21 @@
 # config entry is actually dialling, so a repoint re-baselines it by itself
 # and there is no literal left to go stale.
 #
-# It still only DETECTS. Nothing here rewrites a config entry or restarts Home
-# Assistant on its own — a human (or tools/c4_recover.py, run deliberately)
-# applies the repoint.
+# The first half of this file only DETECTS. The self-heal half below it ACTS
+# (added 2026-08-23): it reloads the entry and, through c4_repoint.run,
+# repoints it in memory. tools/c4_recover.py is the same repair driven by hand.
 
-# The repoint itself, exposed as a service so it can be driven from the API.
+# The in-memory repoint service (ha/custom_components/c4_repoint, installed on
+# the Green 2026-12-02). One key, no options. Already present in the Green's
+# configuration.yaml — do not add it twice when merging this block.
+c4_repoint:
+
+# The LEGACY repoint: rewrite /config/.storage/core.config_entries from a
+# shell_command, then restart. Since 2026-12-02 nothing in this file calls it —
+# Home Assistant saves that store from memory whenever any entry changes, and a
+# save during the shutdown wrote the stale host back over the file twice in one
+# morning (COMMISSIONING_LOG.md). It stays defined for a Green where the custom
+# component is not installed, as `tools/c4_recover.py --legacy-restart`.
 #
 # DO NOT put a template in this command. Home Assistant renders service data
 # into a shell_command and then runs it THROUGH A SHELL; a caller passing
@@ -147,10 +157,11 @@ automation manual_c4:
             HA still dialling {{ state_attr('binary_sensor.c4_ip_drift','configured') }}.
 
 # ---------------------------------------------------------------------------
-# Self-heal (added 2026-08-23, after the third occurrence)
+# Self-heal (added 2026-08-23, after the third occurrence; rewired 2026-12-02
+# after the fourth)
 #
 # Everything above this line only DETECTS. Everything below it ACTS, because
-# the same two faults have now needed the same two hands-on repairs three
+# the same two faults have now needed the same two hands-on repairs four
 # times, and the permanent network fix is still gated behind a dealer visit.
 #
 # The two automations mirror the two faults, in the order they stack:
@@ -162,25 +173,60 @@ automation manual_c4:
 #
 #   c4_auto_repoint        Fault 2, which hides behind fault 1. The Core 3
 #                          took a new DHCP lease, so the reload times out
-#                          against the old address. Rewrites the host and
-#                          restarts.
+#                          against the old address. Repoints the config
+#                          entry IN MEMORY through c4_repoint.run and reloads
+#                          it. No restart, no file rewrite.
 #
 # Both are gated on input_boolean.c4_self_heal, so the whole thing can be
 # switched off from the phone without touching YAML.
 #
 # The repoint is deliberately the more heavily conditioned of the two: it
-# rewrites a config entry and restarts the house, so it demands a house-wide
-# outage, two real addresses that disagree, thirty minutes of that being
-# continuously true, and at most one attempt per six hours.
+# changes a config entry unattended, so it demands a house-wide outage, two
+# real addresses that disagree, thirty minutes of that being continuously
+# true, and at most one attempt per six hours.
+#
+# HOW THESE TEMPLATES COUNT CONTROL4 (the 2026-12-02 lesson)
+#
+# Until 2026-12-02 every condition below counted
+# `integration_entities('control4')` — the bare DOMAIN form — and it looked
+# right and was wrong in exactly the fault it exists for. Home Assistant
+# resolves that function in two steps: first a config entry whose TITLE equals
+# the argument (an entity-registry lookup), otherwise every entity currently
+# LOADED for that domain. Our entry's title is `control4_core3_000FFF9F3B44`,
+# not `control4`, so every call here took the fallback — and the fallback is
+# empty while the entry sits in setup_error / setup_retry. Checked live:
+# `{{ integration_entities('control4') | count }}` is 0 while down and 178
+# once loaded. So the "rebuilt Green" guard and the 80% tests failed on every
+# boot since the 2026-09-03 install, and both automations fired on time and
+# ended in failed_conditions (COMMISSIONING_LOG.md, 2026-12-02).
+#
+# The TITLE form, `integration_entities('control4_core3_000FFF9F3B44')`, goes
+# through the entity registry, which keeps its rows whether or not the entry
+# is loaded, and the registry writes every row's state as `unavailable` while
+# it is not — so it counts the same 178 either way, and the `unavailable`
+# ratio is a real measurement in the fault. Chosen over counting
+# `states.light` by name because it needs no assumption about how the dealer
+# named the devices and it covers the climate entities too. The title is a
+# house fact (OUTAGE_RECOVERY_RUNBOOK.md §0), stable because the entry is
+# never deleted and re-added; RENAMING THE ENTRY IN THE UI WOULD EMPTY IT
+# AGAIN, so that is a documented don't. The 80% house-wide line is unchanged.
+#
+# The CoolMaster set cannot use the same form: HA's coolmaster config flow
+# titles its entry with the host it was added at — an address nobody
+# recorded, that would read stale after every repoint. Its entities are a
+# fixed population instead: the bridge numbers its units L1.101–L1.202 and
+# the integration names them `climate.l1_*` (the twelve Apple Home exposes),
+# so those templates count `states.climate` ids with that prefix — restored
+# as `unavailable` while the entry is down, like any registered entity.
 input_boolean:
   c4_self_heal:
     name: Control4 self-heal
     icon: mdi:shield-refresh
 
 input_datetime:
-  # Loop brake for the repoint. Persists across the restart it triggers,
-  # which is the whole point — without it a controller that answers ARP at an
-  # address the integration cannot actually talk to would rewrite-and-restart
+  # Loop brake for the repoint: at most one attempt per six hours, and it
+  # survives a restart. Without it a controller that answers ARP at an
+  # address the integration cannot actually talk to would repoint-and-reload
   # forever.
   c4_last_auto_repoint:
     name: C4 last auto-repoint
@@ -210,9 +256,11 @@ automation manual_c4_selfheal:
         state: "on"
       # If the registry has no Control4 entities at all there is nothing to
       # reload and nothing to measure — that is a rebuilt Green, not this
-      # fault. Also guards the `| first` in the reload target below.
+      # fault. Also guards the `| first` in the reload target below. Title
+      # form, so the registry answers whether or not the entry loaded (see
+      # the note above): the domain form read 0 here on every outage boot.
       - condition: template
-        value_template: "{{ integration_entities('control4') | count > 0 }}"
+        value_template: "{{ integration_entities('control4_core3_000FFF9F3B44') | count > 0 }}"
     action:
       # Let the boot settle. The entity registry restores its rows as
       # `unavailable` and the integration finishes failing before there is
@@ -228,121 +276,83 @@ automation manual_c4_selfheal:
           entity_id:
             - sensor.c4_ip_watch
             - sensor.c4_configured_host
-      # Was this boot the repoint automation's own restart? That stamp is the
-      # only thing which survives it, and it has to be read NOW: the retry
-      # loop below runs for twenty-seven minutes, and re-reading at the end
-      # would put every repoint outside the window.
-      - variables:
-          after_repoint: >-
-            {% set last = state_attr('input_datetime.c4_last_auto_repoint','timestamp') %}
-            {{ last is not none and (as_timestamp(now()) - (last | float(0))) < 900 }}
-      - choose:
-          # Healthy. Either a routine restart — which deserves silence, and a
-          # reload here would blip all 179 devices and spend a cloud auth call
-          # for nothing — or the repoint's own restart, which is the ONLY
-          # place a repoint's success can be reported from: that script ends
-          # at `homeassistant.restart` and never comes back to say so.
-          - conditions:
-              - condition: template
-                value_template: >-
-                  {% set ents = integration_entities('control4') %}
-                  {{ ents | count == 0
-                     or (ents | select('is_state','unavailable') | list | count)
-                        / (ents | count) < 0.8 }}
-            sequence:
-              - condition: template
-                value_template: "{{ after_repoint | bool(false) }}"
-              # This one survives, because no restart follows it.
-              - action: persistent_notification.create
-                data:
-                  title: Control4 is back
-                  notification_id: c4_auto_repoint
-                  message: >-
-                    The automatic repoint worked. The Core 3 is at
-                    {{ states('sensor.c4_configured_host') }} and the
-                    integration is up. Record the new address in
-                    docs/COMMISSIONING_LOG.md. The permanent fix is still a
-                    DHCP reservation for 00:0f:ff:9f:3b:44 on the router —
-                    see docs/OUTAGE_RECOVERY.md.
-              - action: notify.mobile_app_daniel_iphone_17
-                continue_on_error: true
-                data:
-                  title: Control4 is back
-                  message: >-
-                    Repoint worked. Core 3 at
-                    {{ states('sensor.c4_configured_host') }}. Needs recording.
-                  data:
-                    # Same tag as the "repointing now" push, so this replaces
-                    # it on the phone instead of stacking beneath it.
-                    tag: c4_auto_repoint
-        default:
-          - repeat:
-              sequence:
-                - action: homeassistant.reload_config_entry
-                  continue_on_error: true
-                  target:
-                    entity_id: "{{ integration_entities('control4') | first }}"
-                # Setup takes about thirty seconds when it works. The other
-                # seven and a half minutes are the 2026-07-16 rule:
-                # apis.control4.com rate-limits fast retries and then drops
-                # connections in a way that looks exactly like wrong
-                # credentials. One attempt, then wait.
-                - delay: "00:08:00"
-              until:
-                - condition: template
-                  value_template: >-
-                    {% set ents = integration_entities('control4') %}
-                    {{ repeat.index >= 3
-                       or ents | count == 0
-                       or (ents | select('is_state','unavailable') | list | count)
-                          / (ents | count) < 0.8 }}
-          # Say so only when it did not work. A reload that fixed the house at
-          # 04:51 is not worth a push notification.
-          - condition: template
-            value_template: >-
-              {% set ents = integration_entities('control4') %}
-              {{ ents | count > 0
-                 and (ents | select('is_state','unavailable') | list | count)
-                     / (ents | count) >= 0.8 }}
-          - action: persistent_notification.create
-            data:
-              title: Control4 did not come back
-              notification_id: c4_selfheal_gave_up
-              message: >-
-                Three reloads over twenty-seven minutes did not clear it, so
-                this is not just the cloud-auth timeout.
-                {% if after_repoint | bool(false) %}
-                A repoint had just been applied, so that did not fix it either
-                — stop here and take it by hand.
-                {% else %}
-                If the Core 3 has also moved, the repoint automation takes
-                over at the thirty-minute mark.
-                {% endif %}
-                docs/OUTAGE_RECOVERY_RUNBOOK.md.
-          - action: notify.mobile_app_daniel_iphone_17
-            continue_on_error: true
-            data:
-              title: Control4 did not come back
-              message: >-
-                Reload did not clear it. Observed
-                {{ states('sensor.c4_ip_watch') }}, configured
-                {{ states('sensor.c4_configured_host') }}.
-              data:
-                tag: c4_auto_repoint
+      # Only a house-wide outage gets a reload. A routine restart stops here,
+      # silently: a reload would blip all 179 devices and spend a Control4
+      # cloud auth call for nothing. (Until 2026-12-02 this fork also reported
+      # a repoint's success, because the repoint ended in a restart and this
+      # was the first automation to run afterwards. The repoint no longer
+      # restarts anything and reports for itself.)
+      - condition: template
+        value_template: >-
+          {% set ents = integration_entities('control4_core3_000FFF9F3B44') %}
+          {{ ents | count > 0
+             and (ents | select('is_state','unavailable') | list | count)
+                 / (ents | count) >= 0.8 }}
+      - repeat:
+          sequence:
+            - action: homeassistant.reload_config_entry
+              continue_on_error: true
+              target:
+                # Any registered Control4 entity resolves to the entry, loaded
+                # or not — the service looks the entity up in the registry.
+                entity_id: "{{ integration_entities('control4_core3_000FFF9F3B44') | first }}"
+            # Setup takes about thirty seconds when it works. The other
+            # seven and a half minutes are the 2026-07-16 rule:
+            # apis.control4.com rate-limits fast retries and then drops
+            # connections in a way that looks exactly like wrong
+            # credentials. One attempt, then wait.
+            - delay: "00:08:00"
+          until:
+            - condition: template
+              value_template: >-
+                {% set ents = integration_entities('control4_core3_000FFF9F3B44') %}
+                {{ repeat.index >= 3
+                   or ents | count == 0
+                   or (ents | select('is_state','unavailable') | list | count)
+                      / (ents | count) < 0.8 }}
+      # Say so only when it did not work. A reload that fixed the house at
+      # 04:51 is not worth a push notification.
+      - condition: template
+        value_template: >-
+          {% set ents = integration_entities('control4_core3_000FFF9F3B44') %}
+          {{ ents | count > 0
+             and (ents | select('is_state','unavailable') | list | count)
+                 / (ents | count) >= 0.8 }}
+      - action: persistent_notification.create
+        data:
+          title: Control4 did not come back
+          notification_id: c4_selfheal_gave_up
+          message: >-
+            Three reloads over twenty-seven minutes did not clear it, so
+            this is not just the cloud-auth timeout. If the Core 3 has also
+            moved, the repoint automation takes over at the thirty-minute
+            mark; otherwise docs/OUTAGE_RECOVERY_RUNBOOK.md.
+      - action: notify.mobile_app_daniel_iphone_17
+        continue_on_error: true
+        data:
+          title: Control4 did not come back
+          message: >-
+            Reload did not clear it. Observed
+            {{ states('sensor.c4_ip_watch') }}, configured
+            {{ states('sensor.c4_configured_host') }}.
+          data:
+            tag: c4_auto_repoint
 
   - alias: Control4 self-heal — repoint after a DHCP lease change
     id: c4_auto_repoint
     description: >-
       Fault 2: the Core 3 took a new lease while the power was out, so the
-      reload above times out against the old address. Rewrites the config
-      entry's host and restarts. Every condition here exists to make sure
-      this only ever fires on that one fault.
+      reload above times out against the old address. Repoints the config
+      entry in memory (c4_repoint.run) and reloads it; no restart. Every
+      condition here exists to make sure this only ever fires on that one
+      fault.
     mode: single
     max_exceeded: silent
     trigger:
       # Thirty minutes, not five: the reload automation above needs
-      # twenty-four to exhaust its attempts, and a repoint on top of a reload
-      # already in flight would restart the house mid-recovery.
+      # twenty-seven to exhaust its attempts, and a second reload on top of
+      # one already in flight is the fast cloud-auth retry the 2026-07-16
+      # rule forbids.
       - trigger: state
         entity_id: binary_sensor.c4_ip_drift
         to: "on"
@@ -363,18 +373,19 @@ automation manual_c4_selfheal:
         state: "on"
         for: "00:30:00"
       # House-wide, never a partial fault. One dead KNX channel plus a stale
-      # drift reading must not be able to restart the house — the same 80%
-      # line tools/c4_recover.py refuses below.
+      # drift reading must not be able to rewrite a config entry — the same
+      # 80% line tools/c4_recover.py refuses below. Title form: the registry
+      # population, counted whether or not the entry is loaded.
       - condition: template
         value_template: >-
-          {% set ents = integration_entities('control4') %}
+          {% set ents = integration_entities('control4_core3_000FFF9F3B44') %}
           {{ ents | count > 0
              and (ents | select('is_state','unavailable') | list | count)
                  / (ents | count) >= 0.8 }}
       # Positive evidence only. The drift sensor already asserts this, but a
-      # config entry is about to be rewritten from these two values, so they
-      # are re-checked at the point of the write rather than trusted from
-      # upstream.
+      # config entry is about to be changed on the strength of these two
+      # values, so they are re-checked at the point of the write rather than
+      # trusted from upstream.
       - condition: template
         value_template: >-
           {% set seen = states('sensor.c4_ip_watch') %}
@@ -382,61 +393,146 @@ automation manual_c4_selfheal:
           {{ seen | regex_match('^\d{1,3}(\.\d{1,3}){3}$')
              and want | regex_match('^\d{1,3}(\.\d{1,3}){3}$')
              and seen != want }}
-      # At most one repoint per six hours, across restarts. If the rewrite
+      # At most one repoint per six hours, across restarts. If the repoint
       # does not fix it, the next attempt is a human's.
       - condition: template
         value_template: >-
           {% set last = state_attr('input_datetime.c4_last_auto_repoint','timestamp') %}
           {{ last is none or (as_timestamp(now()) - (last | float(0))) > 21600 }}
     action:
-      # Stamped BEFORE the rewrite, because the restart below never returns
-      # to this script. A repoint that dies half way still burns the window.
+      # Stamped BEFORE the repoint, so an attempt that dies half way still
+      # burns the six-hour window.
       - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.c4_last_auto_repoint
         data:
           timestamp: "{{ as_timestamp(now()) }}"
-      # Announced as an ATTEMPT, never as a result — the rewrite below has not
-      # happened yet, and a message claiming it did would stop someone
-      # troubleshooting a house that is still down. Every later message on
-      # this fault carries the same `tag`, so whichever one is true last is
-      # the one left on the phone.
-      #
-      # No persistent notification here either: they live in memory and the
-      # restart on the success path wipes them within seconds, so on the path
-      # that works this would vanish before anyone read it. Success is
-      # reported after the restart, by c4_reload_after_boot; failure is
-      # reported below, where no restart follows to erase it.
+      # Announced as an ATTEMPT, never as a result — nothing has happened
+      # yet, and a message claiming it had would stop someone troubleshooting
+      # a house that is still down. Every later message on this fault
+      # carries the same `tag`, so whichever one is true last is the one
+      # left on the phone.
       - action: notify.mobile_app_daniel_iphone_17
         continue_on_error: true
         data:
           title: Control4 — repointing now
           message: >-
             Core 3 answers at {{ states('sensor.c4_ip_watch') }}, HA is
-            dialling {{ states('sensor.c4_configured_host') }}. Rewriting and
-            restarting; another message follows either way.
+            dialling {{ states('sensor.c4_configured_host') }}. Repointing
+            the config entry in memory and reloading it; another message
+            follows either way.
           data:
             tag: c4_auto_repoint
-      - action: shell_command.c4_repoint
+      # The repoint itself (ha/custom_components/c4_repoint). It takes NO
+      # address: `target` only names the box, the host always comes from a
+      # fresh read of sensor.c4_ip_watch, and it refuses anything that is not
+      # an IPv4 address. It updates the entry through HA's own API — so HA
+      # saves core.config_entries itself and nothing can clobber it, the
+      # failure that ended the file-rewrite-and-restart on 2026-12-02 — and
+      # schedules a reload. It answers {changed, old, host}.
+      #
+      # continue_on_error so that a refusal (sensor not an address, component
+      # not installed, two entries) is REPORTED below instead of leaving the
+      # "repointing now" push as the last word on the phone; in that case
+      # `repoint` is simply never set.
+      - action: c4_repoint.run
+        continue_on_error: true
+        data:
+          target: control4
         response_variable: repoint
       - if:
           - condition: template
-            value_template: "{{ repoint.returncode == 0 }}"
+            value_template: "{{ repoint is defined }}"
         then:
-          # Immediately, with nothing in between. Config entries are only read
-          # from .storage at boot, and any save from elsewhere in the meantime
-          # writes the in-memory host back over the rewrite — the clobber that
-          # made the 2026-08-12 manual fix need two restarts.
-          - action: homeassistant.restart
+          # HA writes core.config_entries within seconds of the update; the
+          # host sensor reads that file hourly. Force it, so the drift sensor
+          # turns off on its own and the message below quotes the address HA
+          # actually persisted (how 2026-12-02 was verified).
+          - delay: "00:00:10"
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.c4_configured_host
+          # Setup took ten seconds on 2026-12-02; give it three minutes
+          # before deciding. The same 80% line, inverted: back means fewer
+          # than 80% unavailable, measured on the registry population.
+          - wait_template: >-
+              {% set ents = integration_entities('control4_core3_000FFF9F3B44') %}
+              {{ ents | count > 0
+                 and (ents | select('is_state','unavailable') | list | count)
+                     / (ents | count) < 0.8 }}
+            timeout: "00:03:00"
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ wait.completed }}"
+            then:
+              # Reported HERE, right after the reload, because nothing
+              # restarts and erases it any more.
+              - action: persistent_notification.create
+                data:
+                  title: Control4 is back
+                  notification_id: c4_auto_repoint
+                  message: >-
+                    The automatic repoint worked.
+                    {% if repoint.changed %}
+                    The entry moved {{ repoint.old }} -> {{ repoint.host }}
+                    and reloaded;
+                    {% else %}
+                    The entry already pointed at {{ repoint.host }} (the
+                    drift reading was stale) and
+                    {% endif %}
+                    the integration is up. Record the new address in
+                    docs/COMMISSIONING_LOG.md. The permanent fix is still a
+                    DHCP reservation for 00:0f:ff:9f:3b:44 on the router —
+                    see docs/OUTAGE_RECOVERY.md.
+              - action: notify.mobile_app_daniel_iphone_17
+                continue_on_error: true
+                data:
+                  title: Control4 is back
+                  message: >-
+                    Repoint worked. Core 3 at {{ repoint.host }}. Needs
+                    recording.
+                  data:
+                    # Same tag as the "repointing now" push, so this replaces
+                    # it on the phone instead of stacking beneath it.
+                    tag: c4_auto_repoint
+            else:
+              - action: persistent_notification.create
+                data:
+                  title: Control4 did not come back
+                  notification_id: c4_auto_repoint
+                  message: >-
+                    c4_repoint.run
+                    {% if repoint.changed %}
+                    moved the entry {{ repoint.old }} -> {{ repoint.host }}
+                    and reloaded it,
+                    {% else %}
+                    found the entry already pointing at {{ repoint.host }}
+                    and changed nothing,
+                    {% endif %}
+                    but the Control4 entities are still unavailable three
+                    minutes later. The address is not the problem — stop here
+                    and take it by hand: docs/OUTAGE_RECOVERY_RUNBOOK.md.
+              - action: notify.mobile_app_daniel_iphone_17
+                continue_on_error: true
+                data:
+                  title: Control4 did not come back
+                  message: >-
+                    Repointed to {{ repoint.host }}, entities still down.
+                  data:
+                    tag: c4_auto_repoint
         else:
           - action: persistent_notification.create
             data:
               title: Control4 auto-repoint failed
               notification_id: c4_auto_repoint
               message: >-
-                c4_repoint.py exited {{ repoint.returncode }} and nothing was
-                rewritten or restarted. {{ repoint.stderr }}
-                Take it by hand: docs/OUTAGE_RECOVERY_RUNBOOK.md.
+                c4_repoint.run raised an error and nothing was changed.
+                Either the custom component is not installed (`c4_repoint:`
+                in configuration.yaml, ha/README.md) or sensor.c4_ip_watch
+                did not read an IPv4 address (it reads
+                {{ states('sensor.c4_ip_watch') }}). Take it by hand:
+                docs/OUTAGE_RECOVERY_RUNBOOK.md.
           # Replaces the "repointing now" push rather than stacking under it,
           # so the phone is never left holding the optimistic one.
           - action: notify.mobile_app_daniel_iphone_17
@@ -444,13 +540,13 @@ automation manual_c4_selfheal:
             data:
               title: Control4 auto-repoint failed
               message: >-
-                c4_repoint.py exited {{ repoint.returncode }}. Nothing was
-                rewritten, nothing restarted — the house is still down.
+                c4_repoint.run raised. Nothing changed — the house is still
+                down.
               data:
                 tag: c4_auto_repoint
 
 # ---------------------------------------------------------------------------
-# CoolMaster (added 2026-09-03)
+# CoolMaster (added 2026-09-03; rewired 2026-12-02)
 #
 # The same drift fault, for the other box whose integration dials a stored
 # address: the CoolMaster bridge behind every A/C and heating zone. Found by
@@ -464,21 +560,23 @@ automation manual_c4_selfheal:
 #   cm_ip_drift_alert    Detects. Same 5-minute debounce.
 #   cm_auto_repoint      Acts. Same conditions as c4_auto_repoint, plus one:
 #                        it stands down while the Core 3 is ALSO drifted, so
-#                        the two repoints never race to restart the house.
-#                        Its 35-minute hold clears both the Control4
-#                        repoint's 30 and the reload automation's 27-minute
-#                        budget, so it never restarts a Control4 recovery
-#                        that was about to succeed.
+#                        the Control4 repair always goes first and the phone
+#                        reads one incident at a time. Its 35-minute hold
+#                        clears both the Control4 repoint's 30 and the reload
+#                        automation's 27-minute budget.
 #   cm_after_boot        Refreshes both CoolMaster sensors three minutes into
 #                        every boot (a scan that ran while the network was
 #                        still coming up is otherwise trusted for twelve
-#                        hours), and if that boot was the repoint's own
-#                        restart, reports the outcome — the only place that
-#                        can be done from.
+#                        hours). Until 2026-12-02 it also reported the
+#                        repoint's outcome on the boot that followed it; the
+#                        repoint no longer restarts, and reports for itself.
 #
 # The two that act ride the kill switch, input_boolean.c4_self_heal. The
 # alert does not, exactly like Control4's: detection stays on during
 # maintenance, only the actions stop — and the alert says which it is.
+#
+# Population: `climate.l1_*` from states.climate (see the note at the top of
+# the self-heal section for why not integration_entities here).
 
 automation manual_cm_selfheal:
   - alias: CoolMaster IP drift alert
@@ -509,7 +607,8 @@ automation manual_cm_selfheal:
             {% else %}
             Self-heal is switched off, so nothing will fix this by itself.
             {% endif %}
-            By hand: python3 /config/c4_repoint.py --domain coolmaster --mac 28:3b:96:11:60:51
+            By hand: Developer tools → Actions → c4_repoint.run with target
+            coolmaster (no address; it reads sensor.cm_ip_watch).
       - action: notify.mobile_app_daniel_iphone_17
         continue_on_error: true
         data:
@@ -521,15 +620,16 @@ automation manual_cm_selfheal:
   - alias: CoolMaster self-heal — repoint after a DHCP lease change
     id: cm_auto_repoint
     description: >-
-      The CoolMaster bridge took a new lease. Rewrites the coolmaster config
-      entry's host and restarts. Same guard rails as the Control4 repoint,
-      and it lets the Core 3 settle first.
+      The CoolMaster bridge took a new lease. Repoints the coolmaster config
+      entry in memory (c4_repoint.run, target coolmaster) and reloads it; no
+      restart. Same guard rails as the Control4 repoint, and it lets the
+      Core 3 settle first.
     mode: single
     max_exceeded: silent
     trigger:
       # Longer than the Control4 repoint's thirty minutes on purpose: when both
-      # boxes move on the same boot, the Control4 one goes first, restarts the
-      # house, and this one fires 35 minutes into the boot that follows.
+      # boxes move on the same boot, the Control4 one goes first and this one
+      # follows once its drift has cleared.
       - trigger: state
         entity_id: binary_sensor.cm_ip_drift
         to: "on"
@@ -548,16 +648,19 @@ automation manual_cm_selfheal:
         entity_id: binary_sensor.cm_ip_drift
         state: "on"
         for: "00:35:00"
-      # Never while the Core 3 is also drifted: c4_auto_repoint owns that
-      # restart, and two rewrites racing to restart the house would lose one.
+      # Never while the Core 3 is also drifted: c4_auto_repoint goes first,
+      # and a Control4 repoint that failed is a human's problem before this
+      # one is attempted.
       - condition: state
         entity_id: binary_sensor.c4_ip_drift
         state: "off"
-      # Every coolmaster entity dead, not some. One unit switched off at the
-      # wall must not be able to restart the house.
+      # Every coolmaster unit dead, not some. One unit switched off at the
+      # wall must not be able to change the entry. Counted on the fixed
+      # `climate.l1_*` population, which the registry keeps as `unavailable`
+      # while the entry is not loaded.
       - condition: template
         value_template: >-
-          {% set ents = integration_entities('coolmaster') %}
+          {% set ents = states.climate | map(attribute='entity_id') | select('match', 'climate\.l1_') | list %}
           {{ ents | count > 0
              and (ents | select('is_state','unavailable') | list | count)
                  / (ents | count) >= 0.8 }}
@@ -575,59 +678,131 @@ automation manual_cm_selfheal:
           {% set last = state_attr('input_datetime.cm_last_auto_repoint','timestamp') %}
           {{ last is none or (as_timestamp(now()) - (last | float(0))) > 21600 }}
     action:
-      # Stamped BEFORE the rewrite; the restart below never returns here.
+      # Stamped BEFORE the repoint; an attempt that dies half way still burns
+      # the window.
       - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.cm_last_auto_repoint
         data:
           timestamp: "{{ as_timestamp(now()) }}"
-      # An attempt, never a result; the outcome is reported by cm_after_boot.
+      # An attempt, never a result; the outcome follows below.
       - action: notify.mobile_app_daniel_iphone_17
         continue_on_error: true
         data:
           title: CoolMaster — repointing now
           message: >-
             Bridge answers at {{ states('sensor.cm_ip_watch') }}, HA is
-            dialling {{ states('sensor.cm_configured_host') }}. Rewriting and
-            restarting; another message follows either way.
+            dialling {{ states('sensor.cm_configured_host') }}. Repointing
+            the config entry in memory and reloading it; another message
+            follows either way.
           data:
             tag: cm_auto_repoint
-      - action: shell_command.cm_repoint
+      # No address: `target` names the box, the host comes from a fresh read
+      # of sensor.cm_ip_watch inside the service. Same shape, same reasons as
+      # the Control4 repoint above.
+      - action: c4_repoint.run
+        continue_on_error: true
+        data:
+          target: coolmaster
         response_variable: repoint
       - if:
           - condition: template
-            value_template: "{{ repoint.returncode == 0 }}"
+            value_template: "{{ repoint is defined }}"
         then:
-          # Immediately, with nothing in between — the same clobber rule as
-          # the Control4 repoint.
-          - action: homeassistant.restart
+          - delay: "00:00:10"
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.cm_configured_host
+          - wait_template: >-
+              {% set ents = states.climate | map(attribute='entity_id') | select('match', 'climate\.l1_') | list %}
+              {{ ents | count > 0
+                 and (ents | select('is_state','unavailable') | list | count)
+                     / (ents | count) < 0.8 }}
+            timeout: "00:03:00"
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ wait.completed }}"
+            then:
+              - action: persistent_notification.create
+                data:
+                  title: CoolMaster is back
+                  notification_id: cm_auto_repoint
+                  message: >-
+                    The automatic repoint worked.
+                    {% if repoint.changed %}
+                    The entry moved {{ repoint.old }} -> {{ repoint.host }}
+                    and reloaded;
+                    {% else %}
+                    The entry already pointed at {{ repoint.host }} (the
+                    drift reading was stale) and
+                    {% endif %}
+                    the zones are up. Record the new address in
+                    docs/COMMISSIONING_LOG.md.
+              - action: notify.mobile_app_daniel_iphone_17
+                continue_on_error: true
+                data:
+                  title: CoolMaster is back
+                  message: >-
+                    Repoint worked. Bridge at {{ repoint.host }}. Needs
+                    recording.
+                  data:
+                    # Replaces the "repointing now" push on the phone.
+                    tag: cm_auto_repoint
+            else:
+              - action: persistent_notification.create
+                data:
+                  title: CoolMaster did not come back
+                  notification_id: cm_auto_repoint
+                  message: >-
+                    c4_repoint.run
+                    {% if repoint.changed %}
+                    moved the entry {{ repoint.old }} -> {{ repoint.host }}
+                    and reloaded it,
+                    {% else %}
+                    found the entry already pointing at {{ repoint.host }}
+                    and changed nothing,
+                    {% endif %}
+                    but the coolmaster units are still unavailable three
+                    minutes later. Stop here and take it by hand:
+                    docs/OUTAGE_RECOVERY_RUNBOOK.md.
+              - action: notify.mobile_app_daniel_iphone_17
+                continue_on_error: true
+                data:
+                  title: CoolMaster did not come back
+                  message: >-
+                    Repointed to {{ repoint.host }}, zones still down.
+                  data:
+                    tag: cm_auto_repoint
         else:
           - action: persistent_notification.create
             data:
               title: CoolMaster auto-repoint failed
               notification_id: cm_auto_repoint
               message: >-
-                c4_repoint.py exited {{ repoint.returncode }} and nothing was
-                rewritten or restarted. {{ repoint.stderr }}
-                Take it by hand: python3 /config/c4_repoint.py --domain coolmaster <address>
+                c4_repoint.run raised an error and nothing was changed.
+                Either the custom component is not installed or
+                sensor.cm_ip_watch did not read an IPv4 address (it reads
+                {{ states('sensor.cm_ip_watch') }}). Take it by hand:
+                docs/OUTAGE_RECOVERY_RUNBOOK.md.
           - action: notify.mobile_app_daniel_iphone_17
             continue_on_error: true
             data:
               title: CoolMaster auto-repoint failed
               message: >-
-                c4_repoint.py exited {{ repoint.returncode }}. Nothing was
-                rewritten, nothing restarted — A/C and heating are still down.
+                c4_repoint.run raised. Nothing changed — A/C and heating are
+                still down.
               data:
                 tag: cm_auto_repoint
 
-  - alias: CoolMaster self-heal — refresh after boot, confirm a repoint
+  - alias: CoolMaster self-heal — refresh the address sensors after boot
     id: cm_after_boot
     description: >-
       Forces both CoolMaster sensors three minutes into every boot, so a scan
       that ran while the network was still coming up is not trusted for
-      twelve hours. If this boot was the repoint's own restart, reports the
-      outcome: that script ends at homeassistant.restart and never returns,
-      and persistent notifications do not survive it.
+      twelve hours. (Until 2026-12-02 this also confirmed a repoint on the
+      boot that followed it; the repoint no longer restarts and reports for
+      itself.)
     mode: single
     max_exceeded: silent
     trigger:
@@ -644,56 +819,3 @@ automation manual_cm_selfheal:
           entity_id:
             - sensor.cm_ip_watch
             - sensor.cm_configured_host
-      # Only a boot the repoint itself caused gets a report.
-      - condition: template
-        value_template: >-
-          {% set last = state_attr('input_datetime.cm_last_auto_repoint','timestamp') %}
-          {{ last is not none and (as_timestamp(now()) - (last | float(0))) < 900 }}
-      - if:
-          - condition: template
-            value_template: >-
-              {% set ents = integration_entities('coolmaster') %}
-              {{ ents | count > 0
-                 and (ents | select('is_state','unavailable') | list | count)
-                     / (ents | count) < 0.8 }}
-        then:
-          # Survives, because no restart follows it.
-          - action: persistent_notification.create
-            data:
-              title: CoolMaster is back
-              notification_id: cm_auto_repoint
-              message: >-
-                The automatic repoint worked. The bridge is at
-                {{ states('sensor.cm_configured_host') }} and the zones are
-                up. Record the new address in docs/COMMISSIONING_LOG.md.
-          - action: notify.mobile_app_daniel_iphone_17
-            continue_on_error: true
-            data:
-              title: CoolMaster is back
-              message: >-
-                Repoint worked. Bridge at
-                {{ states('sensor.cm_configured_host') }}. Needs recording.
-              data:
-                # Replaces the "repointing now" push on the phone.
-                tag: cm_auto_repoint
-        else:
-          - action: persistent_notification.create
-            data:
-              title: CoolMaster did not come back
-              notification_id: cm_auto_repoint
-              message: >-
-                A repoint was applied and the house restarted, but the
-                coolmaster entities are still unavailable. Observed
-                {{ states('sensor.cm_ip_watch') }}, configured
-                {{ states('sensor.cm_configured_host') }}. Stop here and take
-                it by hand: docs/OUTAGE_RECOVERY_RUNBOOK.md.
-          - action: notify.mobile_app_daniel_iphone_17
-            continue_on_error: true
-            data:
-              title: CoolMaster did not come back
-              message: >-
-                Repoint applied, zones still down. Observed
-                {{ states('sensor.cm_ip_watch') }}, configured
-                {{ states('sensor.cm_configured_host') }}.
-              data:
-                tag: cm_auto_repoint

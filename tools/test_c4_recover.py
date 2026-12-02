@@ -7,8 +7,16 @@ the machine that is standing in front of a broken house:
     python3 tools/test_c4_recover.py
 
 A fake Home Assistant answers on localhost so the whole decision tree
-(diagnose → reload → repoint → restart → verify) is exercised against real
-HTTP, with the real entity map, without touching the Green.
+(diagnose → reload → repoint via c4_repoint.run → verify, and the legacy
+rewrite-and-restart behind --legacy-restart) is exercised against real HTTP,
+with the real entity map, without touching the Green.
+
+The self-heal automations in ha/c4_recovery.yaml are checked two ways: their
+structure (pyyaml, optional) and their TEMPLATES, rendered with jinja2
+(optional) against a model of Home Assistant's own template functions and a
+config entry that is NOT loaded — the fault the automations exist for, and
+the one every earlier version of these tests passed through with the hole in
+place (2026-12-02).
 """
 
 import contextlib
@@ -16,11 +24,15 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
+import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
@@ -28,6 +40,10 @@ try:                       # optional: the structural YAML assertions below
     import yaml            # degrade to skips rather than break stdlib-only.
 except ImportError:        # pragma: no cover
     yaml = None
+try:                       # optional: rendering the automations' templates
+    import jinja2
+except ImportError:        # pragma: no cover
+    jinja2 = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -48,6 +64,11 @@ LIGHTS = c4.control4_light_entities() or []
 ENTRY_ID = "01HQZC4ENTRY"
 OLD_HOST = "10.0.0.33"
 NEW_HOST = "10.0.0.42"
+# The Control4 config entry's title (runbook §0). integration_entities()
+# matches a TITLE before it falls back to loaded entities, which is the whole
+# 2026-12-02 lesson — see SelfHealTemplateTest.
+ENTRY_TITLE = "control4_core3_000FFF9F3B44"
+YAML_PATH = os.path.join(ROOT, "ha", "c4_recovery.yaml")
 
 
 class FakeHouse:
@@ -62,14 +83,21 @@ class FakeHouse:
 
     def __init__(self, *, down=None, host=OLD_HOST, observed=NEW_HOST,
                  controller_at=None, reload_fixes=False, has_shell_command=True,
-                 clobber_writes=0):
+                 has_c4_repoint=True, clobber_writes=0, stale_host_reading=None,
+                 drops_on_restart=False):
         self.down = len(LIGHTS) if down is None else down
         self.host = host
         self.observed = observed          # what the ARP scan reports
         self._controller_at = controller_at
         self.reload_fixes = reload_fixes
-        self.has_shell_command = has_shell_command
+        self.has_shell_command = has_shell_command   # legacy file rewrite
+        self.has_c4_repoint = has_c4_repoint         # custom_components/c4_repoint
         self.clobber_writes = clobber_writes  # HA saving .storage over our edit
+        # sensor.c4_configured_host reads the file hourly, so it can lag the
+        # entry; homeassistant.update_entity brings it back in step.
+        self.stale_host_reading = stale_host_reading
+        # The real thing: HA closes the socket mid-request as it goes down.
+        self.drops_on_restart = drops_on_restart
         self.calls = []
 
     @property
@@ -84,12 +112,38 @@ class FakeHouse:
         machine."""
         return self._controller_at or self.observed
 
-    def service(self, domain, service, data):
+    def service(self, domain, service, data, return_response=False):
         self.calls.append((domain, service, data))
         if (domain, service) == ("homeassistant", "reload_config_entry"):
             if self.reload_fixes:
                 self.down = 0
             return 200, "[]"
+        if (domain, service) == ("homeassistant", "update_entity"):
+            ids = data.get("entity_id", [])
+            if c4.HOST_SENSOR in ([ids] if isinstance(ids, str) else ids):
+                self.stale_host_reading = None
+            return 200, "[]"
+        if (domain, service) == ("c4_repoint", "run"):
+            if not self.has_c4_repoint:
+                return 400, '{"message": "Service c4_repoint.run not found."}'
+            # The real service's schema is `target` only. An address in the
+            # data is the one thing it must never accept, so the fake treats
+            # it as the schema violation it would be.
+            if set(data) - {"target"}:
+                return 400, json.dumps({"message": f"extra keys not allowed: {sorted(data)}"})
+            if data.get("target", "control4") != "control4":
+                return 200, json.dumps({"changed_states": [], "service_response": {
+                    "changed": False, "domain": data["target"], "host": "10.0.0.90"}})
+            old, self.host = self.host, self.observed
+            if old == self.host:
+                answer = {"changed": False, "domain": "control4", "host": self.host}
+            else:
+                answer = {"changed": True, "domain": "control4", "old": old, "host": self.host}
+                if self.host == self.controller_at:  # the reload it schedules
+                    self.down = 0
+            if not return_response:
+                return 200, "[]"
+            return 200, json.dumps({"changed_states": [], "service_response": answer})
         if (domain, service) == ("shell_command", "c4_repoint"):
             if not self.has_shell_command:
                 return 400, '{"message": "Service shell_command.c4_repoint not found"}'
@@ -112,7 +166,8 @@ class FakeHouse:
                 "attributes": {}} for i, e in enumerate(LIGHTS)]
         out.append({"entity_id": c4.IP_SENSOR, "state": self.observed or "unknown",
                     "attributes": {}})
-        out.append({"entity_id": c4.HOST_SENSOR, "state": self.host or "none",
+        out.append({"entity_id": c4.HOST_SENSOR,
+                    "state": self.stale_host_reading or self.host or "none",
                     "attributes": {}})
         return out
 
@@ -153,6 +208,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, '{"message": "Entity not found."}')
         if self.path == "/api/error_log":
             return self._send(200, house.error_log(), "text/plain")
+        if self.path == "/api/services":
+            rows = [{"domain": "homeassistant", "services": {
+                "reload_config_entry": {}, "restart": {}, "update_entity": {}}}]
+            if house.has_c4_repoint:
+                rows.append({"domain": "c4_repoint", "services": {"run": {}}})
+            if house.has_shell_command:
+                rows.append({"domain": "shell_command", "services": {"c4_repoint": {}}})
+            return self._send(200, json.dumps(rows))
         if self.path == "/api/config/config_entries/entry":
             return self._send(200, json.dumps([
                 {"entry_id": "other", "domain": "coolmaster", "state": "loaded"},
@@ -165,9 +228,19 @@ class Handler(BaseHTTPRequestHandler):
         house = Handler.house
         length = int(self.headers.get("Content-Length") or 0)
         data = json.loads(self.rfile.read(length) or "{}")
-        if self.path.startswith("/api/services/"):
-            domain, service = self.path[len("/api/services/"):].split("/", 1)
-            return self._send(*house.service(domain, service, data))
+        path, _, query = self.path.partition("?")
+        if path.startswith("/api/services/"):
+            domain, service = path[len("/api/services/"):].split("/", 1)
+            answer = house.service(domain, service, data,
+                                   return_response="return_response" in query)
+            if (domain, service) == ("homeassistant", "restart") and house.drops_on_restart:
+                # Home Assistant is going down: the socket closes with no
+                # status line, and the client sees "Remote end closed
+                # connection without response" (2026-12-02).
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return None
+            return self._send(*answer)
         if self.path == "/api/template":
             return self._send(200, ENTRY_ID, "text/plain")
         return self._send(404, '{"message": "not found"}')
@@ -186,12 +259,13 @@ def serving(house):
         server.server_close()
 
 
-def run_cli(url, *args):
-    """Drive the CLI exactly as a person would, and capture what they'd see."""
+def run_cli(url, *args, sleeps=None):
+    """Drive the CLI exactly as a person would, and capture what they'd see.
+    `sleeps` collects every wait the tool asked for, in seconds."""
     out = io.StringIO()
     argv = ["c4_recover.py", *args, "--url", url, "--token", "test-token"]
     with mock.patch.object(sys, "argv", argv), \
-         mock.patch("time.sleep"), \
+         mock.patch("time.sleep", side_effect=sleeps.append if sleeps is not None else None), \
          contextlib.redirect_stdout(out):
         try:
             code = c4.main() or 0
@@ -283,12 +357,141 @@ class RecoverTest(unittest.TestCase):
                          [("homeassistant", "reload_config_entry")])
 
     def test_drift_goes_straight_to_the_repoint(self):
-        """A reload cannot fix a moved controller, so it isn't attempted."""
+        """A reload cannot fix a moved controller, so it isn't attempted. The
+        repoint is c4_repoint.run — in memory, no restart — followed by a
+        refresh of the host sensor so the drift clears by itself."""
         house = FakeHouse(host=OLD_HOST, observed=NEW_HOST)
         with serving(house) as url:
             code, out = run_cli(url, "recover", "--yes")
         self.assertEqual(code, 0)
         self.assertIn("Recovered by repoint", out)
+        self.assertIn(f"repointed {OLD_HOST} -> {NEW_HOST}", out)
+        self.assertEqual(house.host, NEW_HOST)
+        self.assertEqual([(d, s) for d, s, _ in house.calls],
+                         [("c4_repoint", "run"), ("homeassistant", "update_entity")])
+        # The service picks its own destination: the only thing the tool
+        # sends is which box (docs/SECURITY_AND_OPERATIONS.md §7).
+        self.assertEqual(house.calls[0][2], {"target": "control4"})
+
+    def test_the_default_path_never_restarts_or_touches_storage(self):
+        """The 2026-12-02 lesson in one assertion: the file rewrite is
+        clobbered by HA's own saves, and the restart dropped the tool's
+        connection. Neither is on the default path any more."""
+        house = FakeHouse(host=OLD_HOST, observed=NEW_HOST)
+        with serving(house) as url:
+            code, _ = run_cli(url, "recover", "--yes")
+        self.assertEqual(code, 0)
+        self.assertNotIn(("homeassistant", "restart"), [(d, s) for d, s, _ in house.calls])
+        self.assertNotIn("shell_command", [d for d, _, _ in house.calls])
+
+    def test_the_expected_address_is_never_sent(self):
+        """`--ip` is what the run expects the entry to land on; the service
+        must still resolve the Core 3 by MAC itself."""
+        house = FakeHouse(host=OLD_HOST, observed=NEW_HOST)
+        with serving(house) as url:
+            code, out = run_cli(url, "repoint", "--ip", NEW_HOST, "--yes")
+        self.assertEqual(code, 0)
+        run = next(data for d, s, data in house.calls if (d, s) == ("c4_repoint", "run"))
+        self.assertEqual(run, {"target": "control4"})
+        self.assertNotIn(NEW_HOST, json.dumps(run))
+
+    def test_reload_that_uncovers_a_drift_then_repoints(self):
+        """The 2026-08-12 sequence exactly: the reload gets past cloud auth
+        and its own timeout is what reveals the new address. The repoint's
+        reload is the second cloud-auth attempt of the run, so it keeps the
+        eight-minute spacing from the first."""
+        house = FakeHouse(host=OLD_HOST, observed=OLD_HOST)
+
+        def reveal(domain, service, data, **kw):
+            if (domain, service) == ("homeassistant", "reload_config_entry"):
+                house.observed = NEW_HOST  # the drift sensor catches up
+            return FakeHouse.service(house, domain, service, data, **kw)
+
+        house.service = reveal
+        sleeps = []
+        with serving(house) as url:
+            code, out = run_cli(url, "recover", "--yes", sleeps=sleeps)
+        self.assertEqual(code, 0)
+        self.assertEqual(house.host, NEW_HOST)
+        self.assertIn("Recovered by repoint", out)
+        self.assertIn("eight minutes between cloud-auth attempts", out)
+        self.assertGreaterEqual(max(sleeps), c4.RELOAD_SPACING - 60)
+        self.assertEqual([s for _, s, _ in house.calls],
+                         ["reload_config_entry", "run", "update_entity"])
+
+    def test_a_stale_host_reading_is_not_a_second_reload(self):
+        """The host sensor reads the file hourly, so it can lag an entry that
+        is already right. The service says `changed: false`; the tool refreshes
+        the sensor and stops — a reload here would be the fast cloud-auth
+        retry the 2026-07-16 rule forbids."""
+        house = FakeHouse(host=NEW_HOST, observed=NEW_HOST, stale_host_reading=OLD_HOST)
+        with serving(house) as url:
+            code, out = run_cli(url, "recover", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("unchanged", out)
+        self.assertIn("stale reading", out)
+        self.assertEqual([s for _, s, _ in house.calls], ["run", "update_entity"])
+        self.assertIsNone(house.stale_host_reading)
+
+    def test_landing_on_a_third_address_stops_rather_than_rewriting(self):
+        """The service points at whatever owns the MAC. If that turns out to
+        be somewhere neither expected nor previous, calling again would just
+        write it again — say so instead."""
+        house = FakeHouse(host=OLD_HOST, observed="10.0.0.77", controller_at=NEW_HOST)
+        with serving(house) as url:
+            code, out = run_cli(url, "repoint", "--ip", NEW_HOST, "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("landed on 10.0.0.77", out)
+        self.assertEqual(sum(1 for _, s, _ in house.calls if s == "run"), 1)
+
+    def test_without_the_component_it_says_how_to_install_it(self):
+        """No c4_repoint.run on this Home Assistant: the tool must not fall
+        back to the clobbered file rewrite by itself."""
+        house = FakeHouse(host=OLD_HOST, observed=NEW_HOST, has_c4_repoint=False)
+        with serving(house) as url:
+            code, out = run_cli(url, "recover", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("custom component", out)
+        self.assertIn("--legacy-restart", out)
+        self.assertEqual(house.calls, [], "nothing is called on a Green without the service")
+
+    def test_a_refusal_by_the_service_ends_the_run_with_its_message(self):
+        """sensor.c4_ip_watch not an address, two control4 entries: the
+        service raises and changes nothing. The tool must relay that, not
+        read the error as 'service not installed'."""
+        house = FakeHouse(host=OLD_HOST, observed=NEW_HOST)
+        real = house.service
+
+        def refuse(domain, service, data, **kw):
+            if (domain, service) == ("c4_repoint", "run"):
+                house.calls.append((domain, service, data))
+                return 500, json.dumps({"message": "sensor.c4_ip_watch is not an IPv4 "
+                                                   "address: 'unknown'; nothing changed"})
+            return real(domain, service, data, **kw)
+
+        house.service = refuse
+        with serving(house) as url:
+            code, out = run_cli(url, "recover", "--yes")
+        self.assertEqual(code, 1)
+        self.assertEqual(house.host, OLD_HOST)
+        self.assertNotIn("custom component", out)
+
+    def test_dry_run_names_the_service_and_sends_nothing(self):
+        house = FakeHouse(host=OLD_HOST, observed=NEW_HOST)
+        with serving(house) as url:
+            code, out = run_cli(url, "repoint")
+        self.assertEqual(code, 0)
+        self.assertIn("c4_repoint.run", out)
+        self.assertIn("no address", out)
+        self.assertEqual(house.calls, [])
+
+    # --- the legacy file rewrite, behind --legacy-restart only -------------
+
+    def test_legacy_restart_uses_the_shell_command_and_restarts(self):
+        house = FakeHouse(host=OLD_HOST, observed=NEW_HOST)
+        with serving(house) as url:
+            code, out = run_cli(url, "recover", "--yes", "--legacy-restart")
+        self.assertEqual(code, 0)
         self.assertEqual(house.host, NEW_HOST)
         self.assertEqual([(d, s) for d, s, _ in house.calls],
                          [("shell_command", "c4_repoint"), ("homeassistant", "restart")])
@@ -296,48 +499,32 @@ class RecoverTest(unittest.TestCase):
         # resolves the controller by MAC itself (Codex review, PR #101).
         self.assertEqual(house.calls[0][2], {})
 
-    def test_reload_that_uncovers_a_drift_then_repoints(self):
-        """The 2026-08-12 sequence exactly: the reload gets past cloud auth
-        and its own timeout is what reveals the new address."""
-        house = FakeHouse(host=OLD_HOST, observed=OLD_HOST)
-
-        def reveal(domain, service, data):
-            if (domain, service) == ("homeassistant", "reload_config_entry"):
-                house.observed = NEW_HOST  # the drift sensor catches up
-            return FakeHouse.service(house, domain, service, data)
-
-        house.service = reveal
+    def test_legacy_restart_survives_the_dropped_connection(self):
+        """Home Assistant closes the socket as it goes down. On 2026-12-02
+        the tool died right there, before its own verify loop ran."""
+        house = FakeHouse(host=OLD_HOST, observed=NEW_HOST, drops_on_restart=True)
         with serving(house) as url:
-            code, out = run_cli(url, "recover", "--yes")
+            code, out = run_cli(url, "recover", "--yes", "--legacy-restart")
         self.assertEqual(code, 0)
-        self.assertEqual(house.host, NEW_HOST)
+        self.assertIn("expected", out)
         self.assertIn("Recovered by repoint", out)
+        self.assertEqual([s for _, s, _ in house.calls], ["c4_repoint", "restart"])
 
-    def test_a_clobbered_write_is_retried_once(self):
+    def test_a_clobbered_legacy_write_is_retried_once(self):
         """Home Assistant holds config entries in memory and saves .storage on
-        its own schedule — the reason the manual fix needed two boots."""
+        its own schedule — the reason the manual fix needed two boots, and
+        the reason this path is no longer the default."""
         house = FakeHouse(host=OLD_HOST, observed=NEW_HOST, clobber_writes=1)
         with serving(house) as url:
-            code, out = run_cli(url, "recover", "--yes")
+            code, out = run_cli(url, "recover", "--yes", "--legacy-restart")
         self.assertEqual(code, 0)
         self.assertEqual(house.host, NEW_HOST)
         self.assertEqual(sum(1 for d, s, _ in house.calls if s == "restart"), 2)
 
-    def test_landing_on_a_third_address_stops_rather_than_rewriting(self):
-        """The service points at whatever owns the MAC. If that turns out to
-        be somewhere neither expected nor previous, retrying just writes it
-        again — say so instead."""
-        house = FakeHouse(host=OLD_HOST, observed="10.0.0.77", controller_at=NEW_HOST)
-        with serving(house) as url:
-            code, out = run_cli(url, "repoint", "--ip", NEW_HOST, "--yes")
-        self.assertEqual(code, 1)
-        self.assertIn("landed on 10.0.0.77", out)
-        self.assertEqual(sum(1 for _, s, _ in house.calls if s == "c4_repoint"), 1)
-
-    def test_without_the_shell_command_it_prints_the_by_hand_procedure(self):
+    def test_without_the_shell_command_legacy_prints_the_by_hand_procedure(self):
         house = FakeHouse(host=OLD_HOST, observed=NEW_HOST, has_shell_command=False)
         with serving(house) as url:
-            code, out = run_cli(url, "recover", "--yes")
+            code, out = run_cli(url, "recover", "--yes", "--legacy-restart")
         self.assertEqual(code, 1)
         self.assertIn("File editor", out)
         self.assertIn(NEW_HOST, out)
@@ -591,16 +778,41 @@ class RecoveryYamlTest(unittest.TestCase):
         self.assertIn("--mac 28:3b:96:11:60:51", command)
 
 
+def walk(node):
+    """Every dict reachable inside a script block, however nested."""
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from walk(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from walk(item)
+
+
+def walk_actions(node):
+    """Every `action:` name reachable inside a script block, however nested."""
+    if isinstance(node, dict):
+        if isinstance(node.get("action"), str):
+            yield node["action"]
+        for value in node.values():
+            yield from walk_actions(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from walk_actions(item)
+
+
 class SelfHealYamlTest(unittest.TestCase):
-    """The self-heal automations act unattended: they reload a config entry,
-    rewrite `.storage` and restart the house. These are the conditions that
-    keep that from happening on anything except the one fault it is for."""
+    """The self-heal automations act unattended: they reload a config entry
+    and, since 2026-12-02, repoint it in memory through c4_repoint.run. These
+    are the conditions that keep that from happening on anything except the
+    one fault it is for — and the shape that makes the repoint report for
+    itself now that no restart follows it."""
 
     @classmethod
     def setUpClass(cls):
         if yaml is None:
             raise unittest.SkipTest("pyyaml not installed")
-        with open(os.path.join(ROOT, "ha", "c4_recovery.yaml")) as handle:
+        with open(YAML_PATH) as handle:
             cls.doc = yaml.safe_load(handle)
         autos = []
         for key, value in cls.doc.items():
@@ -612,7 +824,45 @@ class SelfHealYamlTest(unittest.TestCase):
         return json.dumps(self.autos[automation_id].get("condition", []))
 
     REPOINTS = {"c4_auto_repoint": "c4", "cm_auto_repoint": "cm"}
+    TARGETS = {"c4_auto_repoint": "control4", "cm_auto_repoint": "coolmaster"}
     ACTORS = ("c4_reload_after_boot", "c4_auto_repoint", "cm_auto_repoint", "cm_after_boot")
+
+    def test_the_custom_component_is_declared(self):
+        """`c4_repoint.run` exists only once `c4_repoint:` is in the config."""
+        self.assertIn("c4_repoint", self.doc)
+
+    def test_no_self_heal_condition_counts_loaded_entities_only(self):
+        """2026-12-02: `integration_entities('control4')` is resolved by TITLE
+        first and otherwise falls back to the entities currently LOADED — zero
+        while the entry is in setup_error, i.e. in the fault. Every count must
+        go through the registry (the title form) or a fixed population."""
+        for auto_id in self.ACTORS:
+            blob = json.dumps(self.autos[auto_id])
+            self.assertNotIn("integration_entities('control4')", blob, auto_id)
+            self.assertNotIn("integration_entities('coolmaster')", blob, auto_id)
+            for call in re.findall(r"integration_entities\('([^']*)'\)", blob):
+                self.assertEqual(call, ENTRY_TITLE, auto_id)
+        for auto_id in ("cm_auto_repoint",):
+            self.assertIn("climate\\\\.l1_", json.dumps(self.autos[auto_id]), auto_id)
+
+    def test_nothing_in_the_self_heal_restarts_or_rewrites_storage(self):
+        """The file rewrite was clobbered by HA's own saves and the restart
+        erased every message; neither has a place in the self-heal now."""
+        for auto_id in self.ACTORS:
+            names = list(walk_actions(self.autos[auto_id]["action"]))
+            self.assertNotIn("homeassistant.restart", names, auto_id)
+            self.assertFalse([n for n in names if n.startswith("shell_command.")], auto_id)
+
+    def test_the_repoint_is_c4_repoint_run_with_no_address(self):
+        """The service picks its own destination from the ARP sensor; the
+        automation names the box and nothing else."""
+        for auto_id, target in self.TARGETS.items():
+            call = next(a for a in self.autos[auto_id]["action"]
+                        if a.get("action") == "c4_repoint.run")
+            self.assertEqual(call["data"], {"target": target}, auto_id)
+            self.assertEqual(call["response_variable"], "repoint", auto_id)
+            self.assertTrue(call.get("continue_on_error"), auto_id +
+                            ": a refusal must be reported below, not left as 'repointing now'")
 
     def test_every_self_heal_automation_is_gated_on_the_kill_switch(self):
         """One toggle in the app has to be able to stop all of this."""
@@ -679,17 +929,50 @@ class SelfHealYamlTest(unittest.TestCase):
         blob = json.dumps(self.autos["cm_ip_drift_alert"]["action"])
         self.assertIn("is_state('input_boolean.c4_self_heal','on')", blob)
 
-    def test_the_repoint_only_restarts_when_the_rewrite_succeeded(self):
+    def outcome(self, auto_id):
+        """The repoint's fork on the service's answer: (then, else)."""
+        branch = next(a for a in self.autos[auto_id]["action"] if "if" in a)
+        self.assertIn("repoint is defined", json.dumps(branch["if"]), auto_id)
+        return branch["then"], branch["else"]
+
+    def test_the_repoint_reports_right_after_the_reload(self):
+        """No restart follows the repoint any more, so nothing erases a
+        message sent from here — and nothing else runs afterwards to send
+        one. The automation waits for the reload on the same 80% line and
+        says which way it went, under the one shared tag."""
         for auto_id in self.REPOINTS:
-            branch = next(a for a in self.autos[auto_id]["action"] if "if" in a)
-            self.assertIn("returncode == 0", json.dumps(branch["if"]), auto_id)
-            self.assertIn("homeassistant.restart", json.dumps(branch["then"]), auto_id)
-            self.assertNotIn("homeassistant.restart", json.dumps(branch["else"]), auto_id)
+            then, _ = self.outcome(auto_id)
+            waiting = next(a for a in then if "wait_template" in a)
+            self.assertIn("< 0.8", waiting["wait_template"], auto_id)
+            self.assertIn("timeout", waiting, auto_id)
+            self.assertTrue(waiting.get("continue_on_timeout"), auto_id)
+            verdict = next(a for a in then if "if" in a)
+            self.assertIn("wait.completed", json.dumps(verdict["if"]), auto_id)
+            self.assertIn("is back", json.dumps(verdict["then"]), auto_id)
+            self.assertIn("did not come back", json.dumps(verdict["else"]), auto_id)
+            pushes = [a for a in walk(self.autos[auto_id]["action"])
+                      if isinstance(a, dict) and str(a.get("action", "")).startswith("notify.")]
+            self.assertGreaterEqual(len(pushes), 4, auto_id)
+            for push in pushes:
+                self.assertEqual(push["data"]["data"]["tag"], auto_id, auto_id)
+
+    def test_the_repoint_refreshes_the_host_sensor_after_the_change(self):
+        """The host sensor reads core.config_entries hourly; without a forced
+        read the drift sensor would stay on for up to an hour after a repoint
+        that worked, and the CoolMaster repoint would keep standing down."""
+        for auto_id, prefix in self.REPOINTS.items():
+            then, _ = self.outcome(auto_id)
+            refresh = next(a for a in then if a.get("action") == "homeassistant.update_entity")
+            self.assertIn(f"sensor.{prefix}_configured_host", json.dumps(refresh), auto_id)
 
     def test_the_reload_cannot_index_an_empty_entity_list(self):
-        """The reload target is `integration_entities('control4') | first`; on
-        a rebuilt Green that list is empty and `first` would raise."""
+        """The reload target is `integration_entities(<title>) | first`; on a
+        rebuilt Green that list is empty and `first` would raise."""
         self.assertIn("count > 0", self.conditions("c4_reload_after_boot"))
+        target = next(a for a in walk(self.autos["c4_reload_after_boot"]["action"])
+                      if isinstance(a, dict) and a.get("action") == "homeassistant.reload_config_entry")
+        self.assertIn(ENTRY_TITLE, json.dumps(target), "the reload target must resolve "
+                      "through the registry, loaded or not")
 
     def test_the_reload_refreshes_the_address_sensors_before_anything_reads_them(self):
         """A 12-hour scan_interval means a post-boot reading can be hours old,
@@ -698,76 +981,68 @@ class SelfHealYamlTest(unittest.TestCase):
         self.assertIn("homeassistant.update_entity", actions)
         self.assertIn("sensor.c4_ip_watch", actions)
 
-    def branch(self):
-        """The reload automation's health fork: (healthy sequence, default)."""
-        chosen = next(a for a in self.autos["c4_reload_after_boot"]["action"]
-                      if "choose" in a)
-        return chosen["choose"][0], chosen["default"]
-
     def test_the_reload_leaves_a_healthy_house_alone(self):
         """A reload blips all 179 devices and spends a Control4 cloud auth
-        call, so the retry loop must be unreachable on a routine restart."""
-        healthy, default = self.branch()
-        self.assertIn("< 0.8", json.dumps(healthy["conditions"]))
-        self.assertNotIn("reload_config_entry", json.dumps(healthy["sequence"]))
-        self.assertIn("reload_config_entry", json.dumps(default))
+        call, so the retry loop must be unreachable on a routine restart: a
+        house-wide-outage condition stands before the first reload."""
+        actions = self.autos["c4_reload_after_boot"]["action"]
+        gate_at = next(i for i, a in enumerate(actions)
+                       if a.get("condition") == "template" and ">= 0.8" in a["value_template"])
+        reload_at = next(i for i, a in enumerate(actions)
+                         if "reload_config_entry" in json.dumps(a))
+        self.assertLess(gate_at, reload_at)
 
-    def test_the_repoint_claims_nothing_before_it_has_rewritten_anything(self):
+    def test_the_reload_no_longer_speaks_for_the_repoint(self):
+        """Until 2026-12-02 the boot after a repoint's restart was the only
+        place its success could be reported from. The repoint reports for
+        itself now, so this automation must not also claim it."""
+        blob = json.dumps(self.autos["c4_reload_after_boot"])
+        self.assertNotIn("after_repoint", blob)
+        self.assertNotIn("Control4 is back", blob)
+        self.assertNotIn("c4_last_auto_repoint", blob)
+
+    def test_the_repoint_claims_nothing_before_it_has_changed_anything(self):
         """The runbook sends a reader to these notifications to decide whether
-        the house is fixed. One that says so before `c4_repoint.py` has even
+        the house is fixed. One that says so before `c4_repoint.run` has even
         run stops the troubleshooting of a house that is still down."""
-        for auto_id, prefix in self.REPOINTS.items():
+        for auto_id in self.REPOINTS:
             actions = self.autos[auto_id]["action"]
-            shell_at = next(i for i, a in enumerate(actions)
-                            if a.get("action") == f"shell_command.{prefix}_repoint")
-            before = json.dumps(actions[:shell_at])
-            for claim in ("repointed automatically", "Restarting HA", "is back"):
+            call_at = next(i for i, a in enumerate(actions)
+                           if a.get("action") == "c4_repoint.run")
+            before = json.dumps(actions[:call_at])
+            for claim in ("repointed automatically", "Restarting HA", "is back", "worked"):
                 self.assertNotIn(claim, before, auto_id)
             self.assertIn("repointing now", before.lower(),
                           "the attempt still has to be announced")
 
     def test_a_failed_repoint_corrects_the_phone_not_just_the_dashboard(self):
         """A persistent notification can be replaced by id; a push cannot, so
-        without a second push the phone keeps the optimistic one."""
+        without a second push the phone keeps the optimistic one. Both ways a
+        repoint can fail — the service refusing, and the entities not coming
+        back after it — must reach the phone under the shared tag."""
         for auto_id in self.REPOINTS:
-            branch = next(a for a in self.autos[auto_id]["action"] if "if" in a)
-            pushed = [a for a in branch["else"] if a["action"].startswith("notify.")]
-            self.assertTrue(pushed, "failure never reaches the phone")
-            self.assertEqual(pushed[0]["data"]["data"]["tag"], auto_id,
+            then, otherwise = self.outcome(auto_id)
+            refused = [a for a in otherwise if a["action"].startswith("notify.")]
+            self.assertTrue(refused, "a refusal never reaches the phone")
+            self.assertEqual(refused[0]["data"]["data"]["tag"], auto_id,
                              "without a shared tag it stacks instead of replacing")
+            self.assertIn("failed", refused[0]["title"] if "title" in refused[0]
+                          else refused[0]["data"]["title"])
+            verdict = next(a for a in then if "if" in a)
+            still_down = [a for a in verdict["else"] if a["action"].startswith("notify.")]
+            self.assertTrue(still_down, "entities still down never reaches the phone")
+            self.assertEqual(still_down[0]["data"]["data"]["tag"], auto_id)
 
-    def test_a_coolmaster_repoint_is_confirmed_after_the_restart(self):
-        """Same rule as Control4: the repoint script never returns, so the only
-        place its outcome can be reported from is the boot that follows."""
-        blob = json.dumps(self.autos["cm_after_boot"]["action"])
-        self.assertIn("cm_last_auto_repoint", blob)
-        self.assertIn("CoolMaster is back", blob)
-        self.assertIn("did not come back", blob)
-        self.assertIn('"tag": "cm_auto_repoint"', blob)
-
-    def test_the_coolmaster_refresh_runs_on_every_boot_not_only_after_a_repoint(self):
+    def test_the_coolmaster_refresh_runs_on_every_boot(self):
         """A 12-hour scan that ran while the network was still coming up would
-        otherwise hide a drift until the afternoon (2026-08-21). The stamp
-        check gates only the report, not the refresh."""
-        self.assertNotIn("cm_last_auto_repoint", self.conditions("cm_after_boot"))
+        otherwise hide a drift until the afternoon (2026-08-21). With no
+        restart to confirm any more, the refresh is all this automation does."""
+        self.assertNotIn("cm_last_auto_repoint", json.dumps(self.autos["cm_after_boot"]))
+        self.assertNotIn("is back", json.dumps(self.autos["cm_after_boot"]))
         actions = self.autos["cm_after_boot"]["action"]
-        refresh_at = next(i for i, a in enumerate(actions)
-                          if a.get("action") == "homeassistant.update_entity")
-        self.assertIn("sensor.cm_ip_watch", json.dumps(actions[refresh_at]))
-        gate_at = next(i for i, a in enumerate(actions)
-                       if "cm_last_auto_repoint" in json.dumps(a))
-        self.assertGreater(gate_at, refresh_at)
-
-    def test_a_successful_repoint_is_confirmed_after_the_restart(self):
-        """`homeassistant.restart` ends that script, and persistent
-        notifications do not survive it — so the only place success can be
-        reported from is the automation that runs on the next boot."""
-        healthy, _ = self.branch()
-        blob = json.dumps(healthy["sequence"])
-        self.assertIn("c4_last_auto_repoint", json.dumps(
-            self.autos["c4_reload_after_boot"]["action"]))
-        self.assertIn("after_repoint", blob)
-        self.assertIn("Control4 is back", blob)
+        refresh = next(a for a in actions if a.get("action") == "homeassistant.update_entity")
+        self.assertIn("sensor.cm_ip_watch", json.dumps(refresh))
+        self.assertIn("sensor.cm_configured_host", json.dumps(refresh))
 
     def test_no_template_can_divide_by_an_empty_entity_list(self):
         """`ents | count` is a divisor in four places; on a rebuilt Green it
@@ -781,6 +1056,325 @@ class SelfHealYamlTest(unittest.TestCase):
 
     def test_every_automation_id_is_unique(self):
         self.assertEqual(len(self.autos), 6)
+
+
+class SelfHealTextTest(unittest.TestCase):
+    """The same invariants as SelfHealYamlTest, read off the file's text so
+    they run on a machine without pyyaml — which is the machine standing in
+    front of the broken house."""
+
+    def setUp(self):
+        with open(YAML_PATH) as handle:
+            self.lines = handle.read().splitlines()
+        start = next(i for i, ln in enumerate(self.lines) if ln.startswith("# Self-heal"))
+        self.acting = [ln for ln in self.lines[start:] if not ln.lstrip().startswith("#")]
+
+    def test_no_acting_line_counts_loaded_entities_only(self):
+        for line in self.acting:
+            self.assertNotIn("integration_entities('control4')", line, line)
+            self.assertNotIn("integration_entities('coolmaster')", line, line)
+        titled = [ln for ln in self.acting if "integration_entities(" in ln]
+        self.assertTrue(titled)
+        for line in titled:
+            self.assertIn(ENTRY_TITLE, line, line)
+
+    def test_no_automation_restarts_or_calls_a_shell_command(self):
+        for line in self.lines:
+            body = line.split("#", 1)[0]
+            self.assertNotIn("action: homeassistant.restart", body, line)
+            self.assertNotIn("action: shell_command.", body, line)
+
+    def test_both_repoints_call_the_service_with_only_a_target(self):
+        calls = [i for i, ln in enumerate(self.acting)
+                 if ln.strip() == "- action: c4_repoint.run"]
+        self.assertEqual(len(calls), 2)
+        targets = []
+        for at in calls:
+            block = self.acting[at + 1:at + 6]
+            data_at = next(i for i, ln in enumerate(block) if ln.strip() == "data:")
+            keys = []
+            for ln in block[data_at + 1:]:
+                if ln.strip().startswith("response_variable:"):
+                    break
+                keys.append(ln.strip().split(":", 1)[0])
+            self.assertEqual(keys, ["target"], block)
+            targets.append(next(ln.split(":", 1)[1].strip() for ln in block
+                                if ln.strip().startswith("target:")))
+        self.assertEqual(sorted(targets), ["control4", "coolmaster"])
+
+    def test_the_component_key_is_declared_once(self):
+        self.assertEqual(sum(1 for ln in self.lines if ln.rstrip() == "c4_repoint:"), 1)
+
+
+TEMPLATE_KEYS = ("value_template", "wait_template", "entity_id")
+
+
+def automation_templates():
+    """{automation id: [template]} for every condition, wait and target
+    template in ha/c4_recovery.yaml — through pyyaml when present, otherwise
+    by reading the file's regular layout (keys on their own `>-` line, or an
+    inline "{{ … }}")."""
+    with open(YAML_PATH) as handle:
+        text = handle.read()
+    if yaml is not None:
+        found = {}
+        for key, value in yaml.safe_load(text).items():
+            if key.split()[0] != "automation":
+                continue
+            for auto in value:
+                found[auto["id"]] = [
+                    node[k] for node in walk(auto) for k in TEMPLATE_KEYS
+                    if isinstance(node.get(k), str) and "{{" in node[k]]
+        return found
+    found, current = {}, None
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"^  - alias:", line):
+            current = None
+        m = re.match(r"^\s+id:\s+(\w+)\s*$", line)
+        if m and current is None:
+            current = m.group(1)
+            found[current] = []
+            continue
+        if current is None:
+            continue
+        m = re.match(r"^(\s*)(- )?(%s): >-\s*$" % "|".join(TEMPLATE_KEYS), line)
+        if m:
+            # A `- key: >-` item's siblings sit two columns in from the dash.
+            indent, block = len(m.group(1)) + len(m.group(2) or ""), []
+            for nxt in lines[i + 1:]:
+                if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                    break
+                block.append(nxt.strip())
+            found[current].append("\n".join(block))
+            continue
+        m = re.match(r'^\s*(?:- )?(?:%s): "(\{\{.*\}\})"\s*$' % "|".join(TEMPLATE_KEYS), line)
+        if m:
+            found[current].append(m.group(1))
+    return found
+
+
+class FakeState:
+    def __init__(self, entity_id, state):
+        self.entity_id, self.state = entity_id, state
+
+
+class FakeTemplateHass:
+    """Enough of Home Assistant's template environment to render the
+    self-heal conditions, with `integration_entities()` doing exactly what
+    HA's does: a config entry whose TITLE matches comes first and is answered
+    from the entity registry (loaded or not); otherwise the fallback is the
+    entities currently LOADED for that integration domain — which is empty
+    while the entry sits in setup_error. That second branch is the
+    2026-12-02 hole."""
+
+    def __init__(self, *, registry, entries, loaded, states, attrs=None):
+        self.registry = registry   # entity_id -> entry_id
+        self.entries = entries     # entry_id -> (integration domain, title)
+        self.loaded = set(loaded)  # entry_ids whose integration is set up
+        self.states_ = states      # entity_id -> state string
+        self.attrs = attrs or {}   # entity_id -> {attribute: value}
+        hass = self
+
+        class States:
+            def __call__(self, entity_id):
+                return hass.states_.get(entity_id, "unknown")
+
+            def __getattr__(self, domain):
+                return [FakeState(e, st) for e, st in sorted(hass.states_.items())
+                        if e.split(".")[0] == domain]
+
+        self.env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        self.env.globals.update(
+            integration_entities=self.integration_entities, states=States(),
+            is_state=self.is_state, state_attr=self.state_attr,
+            as_timestamp=lambda v: v.timestamp() if hasattr(v, "timestamp") else float(v),
+            now=lambda: datetime.now(timezone.utc),
+            repeat={"index": 1}, wait={"completed": True})
+        self.env.filters["regex_match"] = lambda v, pat: bool(re.match(pat, str(v)))
+        self.env.tests["is_state"] = self.is_state
+        self.env.tests["match"] = lambda v, pat: bool(re.match(pat, str(v)))
+
+    def integration_entities(self, name):
+        by_title = [e for e, entry in self.registry.items() if self.entries[entry][1] == name]
+        if by_title:
+            return by_title
+        return [e for e, entry in self.registry.items()
+                if entry in self.loaded and self.entries[entry][0] == name]
+
+    def is_state(self, entity_id, state):
+        return self.states_.get(entity_id, "unknown") == state
+
+    def state_attr(self, entity_id, attr):
+        return self.attrs.get(entity_id, {}).get(attr)
+
+    def render(self, template):
+        return self.env.from_string(template).render().strip()
+
+    def truth(self, template):
+        out = self.render(template)
+        self.assert_boolean(out, template)
+        return out == "True"
+
+    @staticmethod
+    def assert_boolean(out, template):
+        if out not in ("True", "False"):
+            raise AssertionError(f"not a boolean: {out!r} from {template!r}")
+
+
+C4_ENTRY, CM_ENTRY = "01KXNFCWBT03Q8AYV6W97R90P1", "cm-entry"
+C4_ENTITIES = [f"light.knx_dimmer_{i:03d}" for i in range(150)] + \
+              [f"climate.ufh_zone_{i:02d}" for i in range(18)]         # 168 registry rows
+CM_ENTITIES = [f"climate.l1_{u}" for u in (101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 201, 202)]
+SENSORS = {"sensor.c4_ip_watch": "10.0.0.34", "sensor.c4_configured_host": "10.0.0.38",
+           "sensor.cm_ip_watch": "10.0.0.91", "sensor.cm_configured_host": "10.0.0.90",
+           "input_boolean.c4_self_heal": "on", "binary_sensor.c4_ip_drift": "on",
+           "binary_sensor.cm_ip_drift": "on"}
+
+
+def house(*, c4_loaded, cm_loaded, c4_state, cm_state, registry=True):
+    """A model of the Green's registry and state machine. Not-loaded entries
+    keep their registry rows, and the registry writes their states as
+    `unavailable` — which is how the real house looked all morning."""
+    reg = {}
+    if registry:
+        reg.update({e: C4_ENTRY for e in C4_ENTITIES})
+        reg.update({e: CM_ENTRY for e in CM_ENTITIES})
+    states = dict(SENSORS)
+    states.update({e: c4_state for e in C4_ENTITIES if registry})
+    states.update({e: cm_state for e in CM_ENTITIES if registry})
+    return FakeTemplateHass(
+        registry=reg,
+        entries={C4_ENTRY: ("control4", ENTRY_TITLE), CM_ENTRY: ("coolmaster", "10.0.0.90")},
+        loaded=[e for e, on in ((C4_ENTRY, c4_loaded), (CM_ENTRY, cm_loaded)) if on],
+        states=states,
+        attrs={"input_datetime.c4_last_auto_repoint": {"timestamp": None},
+               "input_datetime.cm_last_auto_repoint": {"timestamp": None}})
+
+
+def outage():
+    """Both entries in setup_error / setup_retry, every entity unavailable."""
+    return house(c4_loaded=False, cm_loaded=False, c4_state="unavailable", cm_state="unavailable")
+
+
+def healthy():
+    return house(c4_loaded=True, cm_loaded=True, c4_state="off", cm_state="heat")
+
+
+def rebuilt():
+    """A fresh Green: nothing in the registry at all."""
+    return house(c4_loaded=False, cm_loaded=False, c4_state="unavailable",
+                 cm_state="unavailable", registry=False)
+
+
+class SelfHealTemplateTest(unittest.TestCase):
+    """The conditions, rendered. Every earlier version of these tests checked
+    the automations' shape and passed with the 2026-12-02 hole in place: the
+    templates were never evaluated against the state they exist for — a
+    config entry that is NOT loaded. These are."""
+
+    ACTORS = SelfHealYamlTest.ACTORS
+    C4_ACTORS = ("c4_reload_after_boot", "c4_auto_repoint")
+    CM_ACTORS = ("cm_auto_repoint",)
+
+    @classmethod
+    def setUpClass(cls):
+        if jinja2 is None:
+            raise unittest.SkipTest("jinja2 not installed")
+        cls.templates = automation_templates()
+
+    def of(self, auto_id, *fragments):
+        """The templates of one automation that carry every fragment."""
+        picked = [t for t in self.templates[auto_id] if all(f in t for f in fragments)]
+        self.assertTrue(picked, f"{auto_id}: no template with {fragments}")
+        return picked
+
+    def test_the_templates_were_found(self):
+        """Guard for the extractor: a layout change must not silently turn
+        the rest of this class into vacuous passes."""
+        self.assertGreaterEqual(len(self.templates["c4_reload_after_boot"]), 5)
+        self.assertGreaterEqual(len(self.templates["c4_auto_repoint"]), 5)
+        self.assertGreaterEqual(len(self.templates["cm_auto_repoint"]), 5)
+
+    def test_the_bare_domain_form_is_empty_in_the_fault(self):
+        """What 2026-12-02 found live: 0 while down, the full count once
+        loaded. Kept as the counter-example the title form is measured by."""
+        down, up = outage(), healthy()
+        self.assertEqual(down.render("{{ integration_entities('control4') | count }}"), "0")
+        self.assertEqual(up.render("{{ integration_entities('control4') | count }}"), "168")
+        self.assertEqual(down.render("{{ integration_entities('%s') | count }}" % ENTRY_TITLE), "168")
+        # The pre-2026-12-02 guard, verbatim: it failed in exactly the fault.
+        self.assertFalse(down.truth("{{ integration_entities('control4') | count > 0 }}"))
+
+    def test_the_rebuilt_green_guard_passes_while_the_entry_is_not_loaded(self):
+        down, fresh = outage(), rebuilt()
+        for template in self.of("c4_reload_after_boot", "count > 0 }}"):
+            self.assertTrue(down.truth(template), template)
+            self.assertFalse(fresh.truth(template), template)
+
+    def test_the_house_wide_tests_pass_while_the_entry_is_not_loaded(self):
+        """The 80% line, measured on a population that exists in the fault."""
+        down, up = outage(), healthy()
+        for auto_id in self.ACTORS:
+            for template in [t for t in self.templates[auto_id] if ">= 0.8" in t]:
+                self.assertTrue(down.truth(template), (auto_id, template))
+                self.assertFalse(up.truth(template), (auto_id, template))
+
+    def test_the_back_tests_fail_in_the_fault_and_pass_once_loaded(self):
+        down, up = outage(), healthy()
+        for auto_id in self.ACTORS:
+            for template in [t for t in self.templates[auto_id] if "< 0.8" in t]:
+                self.assertFalse(down.truth(template), (auto_id, template))
+                self.assertTrue(up.truth(template), (auto_id, template))
+
+    def test_the_reload_target_resolves_while_the_entry_is_not_loaded(self):
+        """`| first` must name a registered Control4 entity, which the
+        reload service looks up in the registry to find the entry."""
+        for template in self.of("c4_reload_after_boot", "| first"):
+            self.assertIn(outage().render(template), C4_ENTITIES)
+
+    def test_the_coolmaster_population_is_the_bridges_units(self):
+        """The coolmaster entry's title is not a house fact, so its set is the
+        `climate.l1_*` units: all down reads house-wide, one unit off does
+        not, and the Control4 climate entities do not dilute it."""
+        for template in self.of("cm_auto_repoint", ">= 0.8"):
+            self.assertTrue(outage().truth(template), template)
+            one_off = healthy()
+            one_off.states_["climate.l1_109"] = "unavailable"
+            self.assertFalse(one_off.truth(template), template)
+            c4_only = house(c4_loaded=False, cm_loaded=True, c4_state="unavailable", cm_state="cool")
+            self.assertFalse(c4_only.truth(template), template)
+
+    def test_a_rebuilt_green_renders_every_template_without_dividing_by_zero(self):
+        fresh = rebuilt()
+        for auto_id in self.ACTORS:
+            for template in self.templates[auto_id]:
+                if "| first" in template:
+                    continue  # guarded by the count > 0 condition before it
+                fresh.render(template)  # must not raise
+
+    def test_the_address_checks_want_two_real_disagreeing_addresses(self):
+        for auto_id, prefix in SelfHealYamlTest.REPOINTS.items():
+            for template in self.of(auto_id, "regex_match"):
+                down = outage()
+                self.assertTrue(down.truth(template), template)
+                down.states_[f"sensor.{prefix}_ip_watch"] = "unknown"
+                self.assertFalse(down.truth(template), template)
+                agree = outage()
+                agree.states_[f"sensor.{prefix}_ip_watch"] = agree.states_[f"sensor.{prefix}_configured_host"]
+                self.assertFalse(agree.truth(template), template)
+
+    def test_the_six_hour_brake(self):
+        for auto_id, prefix in SelfHealYamlTest.REPOINTS.items():
+            for template in self.of(auto_id, "21600"):
+                never = outage()
+                self.assertTrue(never.truth(template), template)
+                recent = outage()
+                recent.attrs[f"input_datetime.{prefix}_last_auto_repoint"] = {"timestamp": time.time() - 600}
+                self.assertFalse(recent.truth(template), template)
+                long_ago = outage()
+                long_ago.attrs[f"input_datetime.{prefix}_last_auto_repoint"] = {"timestamp": time.time() - 7 * 3600}
+                self.assertTrue(long_ago.truth(template), template)
 
 
 class HelperTest(unittest.TestCase):

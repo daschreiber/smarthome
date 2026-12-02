@@ -32,7 +32,7 @@ Installed on the Green as of 2026-08-21 (the "HA-side bundle"):
 | --- | --- |
 | `/config/c4_scan.py` | Finds an IP by MAC: UDP sweep + `/proc/net/arp`. No root, no nmap. |
 | `/config/c4_repoint.py` | Rewrites the config entry's `host`, atomically, after a backup. |
-| `shell_command.c4_repoint` | Fixed argv, `--mac 00:0f:ff:9f:3b:44`. Takes **no** caller input. |
+| `shell_command.c4_repoint` | Fixed argv, `--mac 00:0f:ff:9f:3b:44`. Takes **no** caller input. **Legacy since 2026-12-02** (the file rewrite is clobbered by HA's own saves); nothing calls it except `tools/c4_recover.py --legacy-restart`. |
 | `sensor.c4_ip_watch` | Where the controller answers ARP. `scan_interval: 43200`. |
 | `sensor.c4_configured_host` | The host inside `.storage/core.config_entries`. |
 | `binary_sensor.c4_ip_drift` | On when both read real addresses and they disagree. |
@@ -44,10 +44,21 @@ attempts both repairs itself:
 
 | File / entity | Purpose |
 | --- | --- |
-| `automation.control4_self_heal_reload_after_a_boot_before_internet_failure` | Fault 1. On start: refresh both address sensors, then reload the entry up to 3× at 8-minute spacing. |
-| `automation.control4_self_heal_repoint_after_a_dhcp_lease_change` | Fault 2. Drift on for 30 min + 80%+ down + two real disagreeing addresses → repoint and restart, once per 6 hours. |
+| `automation.control4_self_heal_reload_after_a_boot_before_internet_failure` | Fault 1. On start: refresh both address sensors, then — if 80%+ of the Control4 entities are `unavailable` — reload the entry up to 3× at 8-minute spacing. |
+| `automation.control4_self_heal_repoint_after_a_dhcp_lease_change` | Fault 2. Drift on for 30 min + 80%+ down + two real disagreeing addresses → `c4_repoint.run` (in memory, no address, no restart) and reload, once per 6 hours. Reports for itself within ~3 minutes. |
 | `input_boolean.c4_self_heal` | Kill switch for both. Turn it **off** before deliberate maintenance that makes the house look like an outage. |
-| `input_datetime.c4_last_auto_repoint` | The six-hour brake, stamped before the rewrite so it survives the restart. |
+| `input_datetime.c4_last_auto_repoint` | The six-hour brake, stamped before the repoint so an attempt that dies half way still burns the window. |
+
+**2026-12-02: the conditions count differently.** Until then every self-heal
+condition read `integration_entities('control4')`, which HA resolves by config
+entry **title** first and otherwise from the entities currently **loaded** —
+zero while the entry is in `setup_error`, i.e. in the fault. Both automations
+fired on time on every outage boot since 2026-09-03 and ended in
+`failed_conditions`. They now count
+`integration_entities('control4_core3_000FFF9F3B44')` (the title form, through
+the registry, 178 loaded or not) and the CoolMaster set counts the fixed
+`climate.l1_*` units. **Never rename the Control4 config entry in the UI**: the
+count would be empty again and the self-heal silently off.
 
 Added and installed 2026-09-03 (evening) — the CoolMaster bridge gets the
 same address self-heal (automation ids; entity ids are the slugified
@@ -55,11 +66,11 @@ aliases):
 
 | File / entity | Purpose |
 | --- | --- |
-| `shell_command.cm_repoint` | Fixed argv, `--domain coolmaster --mac 28:3b:96:11:60:51`. No caller input. |
+| `shell_command.cm_repoint` | Fixed argv, `--domain coolmaster --mac 28:3b:96:11:60:51`. No caller input. Legacy since 2026-12-02, like `c4_repoint`. |
 | `sensor.cm_ip_watch` / `sensor.cm_configured_host` / `binary_sensor.cm_ip_drift` | The bridge's readings, same shape as the Core 3's. |
 | `cm_ip_drift_alert` | Detects. Always on, and says whether self-heal is. |
-| `cm_auto_repoint` | Drift on for 35 min, Core 3 **not** drifted, 80%+ of coolmaster down, two real disagreeing addresses → repoint and restart, once per 6 hours. |
-| `cm_after_boot` | Forces both CM sensors 3 min into every boot; reports a repoint's outcome on the boot that follows it. |
+| `cm_auto_repoint` | Drift on for 35 min, Core 3 **not** drifted, 80%+ of the `climate.l1_*` units down, two real disagreeing addresses → `c4_repoint.run` with `target: coolmaster` and reload, once per 6 hours. Reports for itself. |
+| `cm_after_boot` | Forces both CM sensors 3 min into every boot. (Reported the repoint's outcome until 2026-12-02; no longer needed, nothing restarts.) |
 | `input_datetime.cm_last_auto_repoint` | Its six-hour brake. |
 
 `input_boolean.c4_self_heal` is the kill switch for all four acting
@@ -71,24 +82,22 @@ Because the bundle is installed, **§3 is now the whole repair**. §5 exists onl
 for the case where someone has rebuilt the Green.
 
 **Before you start: check whether it already fixed itself.** The self-heal
-takes up to 27 minutes for fault 1 and up to about an hour for fault 2. Read
+takes up to 27 minutes for fault 1 and about 35 minutes for fault 2. Read
 the last notification on the phone before touching anything — they all carry
 the same tag, so the one still showing is the current truth:
 
 | Last message | What it means | What you do |
 | --- | --- | --- |
-| `Control4 — repointing now` | Mid-repair, nothing concluded. | Wait ~5 minutes for it to be replaced. |
-| `Control4 is back` | The repoint worked and HA came back on the new address. | Record the address in the commissioning log. Nothing else. |
-| `Control4 auto-repoint failed` | `c4_repoint.py` exited non-zero; **nothing was written and nothing restarted.** | §3, by hand. The exit code is in the message. |
-| `Control4 did not come back` | Three reloads over 27 minutes did not clear it. | §3. If the message also says a repoint had just been applied, the address is not the problem — go to §4 and verify. |
+| `Control4 — repointing now` | Mid-repair, nothing concluded. The repoint reports within ~3 minutes. | Wait 5 minutes. Still showing → the automation died mid-way; read its trace, then §3. |
+| `Control4 is back` | `c4_repoint.run` moved the entry (old → new is in the message) and the reload brought the entities back. | Record the address in the commissioning log. Nothing else. |
+| `Control4 auto-repoint failed` | `c4_repoint.run` refused — `sensor.c4_ip_watch` did not read an address, or the component is not installed. **Nothing changed.** | §3, by hand. |
+| `Control4 did not come back` | Either three reloads over 27 minutes did not clear it (fault 1 path), or the repoint moved the entry and the entities were still `unavailable` three minutes later — the message says which. | §3. After a repoint that "did not come back" the address is not the problem — go to §4 and verify, then look at the Core 3 itself. |
 | *nothing* | The self-heal never ran, or is switched off. | Check `input_boolean.c4_self_heal`, then §3. |
 
-Note what is **not** in that list: there is no "repointed successfully"
-message from the repoint automation itself. It ends at
-`homeassistant.restart` and never returns, and persistent notifications do not
-survive a restart — so success is reported on the way back up, by
-`c4_reload_after_boot`, and its absence after a `repointing now` means the
-restart did not complete.
+Since 2026-12-02 nothing in the self-heal restarts Home Assistant, so the
+repoint reports its own outcome right after the reload it schedules. (Before
+that it ended at `homeassistant.restart`, which erased every notification, and
+success could only be confirmed by `c4_reload_after_boot` on the next boot.)
 
 ---
 
@@ -156,26 +165,35 @@ The token must be **admin**. The `smarthome-app` token is deliberately
 non-admin and cannot reload a config entry or restart HA. Revoke the token
 afterwards if it was pasted anywhere it should not live.
 
-With the bundle installed, `recover` now does the whole thing itself: reload,
-then repoint via `shell_command.c4_repoint`, then restart, then verify. Go to §4.
+With the bundle and the custom component installed, `recover` does the whole
+thing itself: reload once; if that does not clear it and the addresses
+disagree, wait out the eight minutes since the reload (the cloud-auth rule),
+call `c4_repoint.run` with `target: control4` — **it sends no address**; the
+service reads `sensor.c4_ip_watch` itself — then refresh
+`sensor.c4_configured_host` and poll the entry state and the light count until
+the lights are back. No restart. Go to §4.
 
-> **2026-12-02 amendment — the repoint above no longer sticks.** On this
-> install Home Assistant saves `core.config_entries` from memory whenever any
-> entry changes (SmartThings, Roborock, the Samsung TVs do so constantly), and
-> a save during the shutdown put the stale host back over the file on two
-> attempts in a row. `recover` also exits on the restart call before verifying.
-> Until the tool is rewritten, do this instead, after `diagnose` says
-> house-wide + drift:
->
-> ```
-> curl -X POST -H "Authorization: Bearer $HA_TOKEN" -H 'Content-Type: application/json' \
->      -d '{}' "$HA_URL/api/services/c4_repoint/run?return_response"
-> ```
->
-> (or Developer tools → Actions → `c4_repoint.run`). It answers
-> `{"changed": true, "old": "<stale>", "host": "<new>"}` and reloads the entry;
-> no restart. If the entry is still in `setup_error` from fault 1, the reload it
-> schedules clears that too. Then §4. Full story: `COMMISSIONING_LOG.md`, 2026-12-02.
+Why no restart (2026-12-02): on this install Home Assistant saves
+`core.config_entries` from memory whenever any entry changes (SmartThings,
+Roborock, the Samsung TVs do so constantly), and a save during the shutdown
+put the stale host back over the file-rewrite on two attempts in a row; the
+tool also died on the restart call before verifying. The old path survives as
+`recover --yes --legacy-restart` for a Green without the component — it now
+tolerates the dropped connection — but expect it to be clobbered. If the tool
+says `c4_repoint.run is not defined here`, install the component
+(`ha/README.md`) rather than reaching for the legacy flag.
+
+The same repoint by hand, for when the tool is not to hand:
+
+```
+curl -X POST -H "Authorization: Bearer $HA_TOKEN" -H 'Content-Type: application/json' \
+     -d '{"target": "control4"}' "$HA_URL/api/services/c4_repoint/run?return_response"
+```
+
+(or Developer tools → Actions → `c4_repoint.run`). It answers
+`{"changed": true, "old": "<stale>", "host": "<new>"}` and reloads the entry.
+If the entry is still in `setup_error` from fault 1, the reload it schedules
+clears that too. Then §4. Full story: `COMMISSIONING_LOG.md`, 2026-12-02.
 
 ### 3b. If you only have a browser (the 2026-08-21 route)
 
@@ -218,19 +236,24 @@ await hass.callService('homeassistant','reload_config_entry',{entry_id:c4.entry_
 Wait, then re-read. If the lights come back you are done. If the entry now
 says `Timeout connecting to Control4 controller at <ip>`, that is fault 2.
 
-**Repoint and restart.**
+**Repoint — in memory, no restart (since 2026-12-02).** Eight minutes after
+the reload, not sooner:
 
 ```js
-await hass.callService('shell_command','c4_repoint',{},undefined,false,true);
-// -> {"response":{"stdout":"00:0f:ff:9f:3b:44 answers at 10.0.0.38\n
-//     repointed control4: 10.0.0.33 -> 10.0.0.38 (backup …) — restart HA now","returncode":0}}
-await hass.callService('homeassistant','restart',{});
+await hass.callService('c4_repoint','run',{target:'control4'},undefined,false,true);
+// -> {"response":{"changed":true,"domain":"control4","old":"10.0.0.38","host":"10.0.0.34"}}
+await hass.callService('homeassistant','update_entity',{entity_id:'sensor.c4_configured_host'});
 ```
 
-Restart **immediately** after the repoint. HA holds config entries in memory
-and rewrites `.storage` on its own schedule; if it saves between the write and
-the restart, the edit is gone. That is why the 2026-08-12 manual fix needed two
-boots. Wait ~90 seconds, then verify (§4).
+No address goes in: the service reads `sensor.c4_ip_watch` itself (after
+forcing a refresh of it) and refuses anything that is not an IPv4 address. It
+updates the entry through HA's own API, so HA saves the store itself, and
+schedules the reload. Wait ~30 seconds, then verify (§4).
+
+> The pre-2026-12-02 route — `shell_command.c4_repoint` then
+> `homeassistant.restart`, immediately — rewrote `.storage` and was clobbered
+> twice in one morning by HA's own saves of that file. Use it only on a Green
+> without the custom component, and expect to need §5 afterwards.
 
 ---
 
@@ -382,7 +405,14 @@ On this HA build the `config_entries/remove` websocket command returns
   an IP drift", "no Control4 config entry found" — each means the problem is
   not the one this runbook fixes. Do not reach for `--force`.
 - **Never hand-edit `/config/.storage/core.config_entries`.** Use
-  `c4_repoint.py`. A malformed file there is a house that will not boot.
+  `c4_repoint.run` (or, on a Green without it, `c4_repoint.py`). A malformed
+  file there is a house that will not boot.
+- **Never rename the Control4 config entry.** The self-heal counts its
+  entities by the entry title `control4_core3_000FFF9F3B44`; a different title
+  empties the count and switches the self-heal off without a word.
+- **A repoint is a cloud-auth attempt too.** `c4_repoint.run` ends in a
+  reload of the entry, so it keeps the same eight minutes from the reload
+  before it. The tool waits them out by itself; by hand, so do you.
 - **Never print or store the access token**, and never write it into the repo.
 - Restarting Home Assistant is expected and fine. It takes about 90 seconds.
 

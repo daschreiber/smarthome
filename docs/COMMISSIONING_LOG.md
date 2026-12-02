@@ -2589,8 +2589,9 @@ own). No persistent notifications left. Round trip on
 **`light.knx_dimmer_left_corridor_lights` (Left Corridor lights)**: on at
 07:10:37 with brightness 255, off at 07:11:28, both confirmed by state
 feedback from the director. (A first `turn_on` without a brightness did not
-change the state; with `brightness_pct: 100` it did.) Physical confirmation
-is the owner's.
+change the state; with `brightness_pct: 100` it did.) **Physical confirmation:**
+at 07:31 the owner, in his study, watched `light.knx_switch_daniel_study_desk_light`
+come on and go off on command — the bulb moved.
 
 ### Why self-heal did not run
 
@@ -2660,5 +2661,6 @@ during the token hand-over; harmless.
   ends this is still `OUTAGE_RECOVERY_RUNBOOK.md` §9.
 - [ ] **Revoke the admin long-lived token** created for this repair
   (Profile → Security → Long-lived access tokens).
-- [ ] Owner to confirm the Left Corridor bulb actually moved, and to look at
-  `vacuum.floor_6` and the two VSSL amps, which did not come back on their own.
+- [x] Owner confirmed a bulb moved (study desk light, 07:31).
+- [ ] Look at `vacuum.floor_6` and the two VSSL amps, which did not come back on
+  their own.

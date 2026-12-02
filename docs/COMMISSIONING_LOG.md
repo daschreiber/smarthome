@@ -2695,7 +2695,19 @@ Follow-up PR, same day, repo only (nothing on the Green changed yet).
   `integration_entities()` and a config entry that is NOT loaded; the old
   YAML fails nine of them. The fake HA gained `c4_repoint.run`, a dropped
   connection on restart, and a stale host-sensor reading.
-- Still to do on the Green: replace the two self-heal automation blocks in
-  `configuration.yaml` with the ones from `ha/c4_recovery.yaml`, check
-  configuration, reload Automations. **Do not rename the Control4 config
-  entry in the UI** from now on — the count depends on its title.
+- **Installed on the Green 08:23 house time, same day.** The two self-heal
+  automation blocks (`automation manual_c4_selfheal:` and
+  `automation manual_cm_selfheal:`) in `configuration.yaml` were replaced by
+  the repo versions through the File editor API, byte-exact read-back,
+  `check_config` valid, `automation.reload`. The live copies had matched the
+  previous repo versions exactly, so nothing else in the file moved; the
+  Green's extra `shell_command`s and `template` covers are untouched. All
+  six Control4/CoolMaster automations are `on`;
+  `{{ integration_entities('control4_core3_000FFF9F3B44') | count }}` reads
+  178. **Do not rename the Control4 config entry in the UI** from now on —
+  the count depends on its title.
+- Unplanned confirmation: Home Assistant restarted at 07:53 house time
+  (not by this session), and the Control4 entry came back `loaded` on
+  `10.0.0.34` with no repoint — the in-memory update had been persisted by
+  HA's own save, as designed. That boot also loaded the refreshed
+  `c4_repoint` (ARP sensor forced before reading).

@@ -16,7 +16,7 @@ History: `docs/COMMISSIONING_LOG.md` (2026-08-12, 2026-08-21).
 | --- | --- |
 | Home Assistant | `http://10.0.0.69:8123` (LAN) / Nabu Casa URL when away |
 | Core 3 MAC — **never changes** | `00:0f:ff:9f:3b:44` |
-| Core 3 address **now** | `10.0.0.38` (was `10.0.0.33`, before that `10.0.0.29`) |
+| Core 3 address **now** | `10.0.0.34` since 2026-12-02 (was `10.0.0.38`, `10.0.0.33`, `10.0.0.29`) |
 | Router — Bezeq-managed **FortiGate**, on-site only | `10.0.0.138`; `https://10.0.0.138` is a login page and we hold no credentials; port 80 only redirects there |
 | Green MAC | `20:f8:3b:03:d4:19` (Nabu Casa OUI). The `f8:3b:03:d4:19:20` in Bezeq's 2026-09-03 reply is this rotated by one octet — no such device |
 | KNX connection | **Automatic** since 2026-09-03: HA finds the gateway by KNXnet/IP search on every connect, so its address no longer matters. Was `Tunneling @ 1.1.127 @ 10.0.0.70:3671`. Gateway MAC `00:1e:06:4b:80:08` |
@@ -37,6 +37,7 @@ Installed on the Green as of 2026-08-21 (the "HA-side bundle"):
 | `sensor.c4_configured_host` | The host inside `.storage/core.config_entries`. |
 | `binary_sensor.c4_ip_drift` | On when both read real addresses and they disagree. |
 | `automation.control4_ip_drift_alert` | Persistent notification + phone push, 5-minute debounce. |
+| `custom_components/c4_repoint/` → `c4_repoint.run` | **Added 2026-12-02.** Repoints the entry *in memory* through HA's own API and reloads it; no restart, nothing to clobber. No caller input: `target: control4` or `coolmaster`, host from the ARP sensor. Needs `c4_repoint:` in `configuration.yaml`. |
 
 Added 2026-08-23, installed on the Green and armed 2026-09-03 — the house now
 attempts both repairs itself:
@@ -157,6 +158,24 @@ afterwards if it was pasted anywhere it should not live.
 
 With the bundle installed, `recover` now does the whole thing itself: reload,
 then repoint via `shell_command.c4_repoint`, then restart, then verify. Go to §4.
+
+> **2026-12-02 amendment — the repoint above no longer sticks.** On this
+> install Home Assistant saves `core.config_entries` from memory whenever any
+> entry changes (SmartThings, Roborock, the Samsung TVs do so constantly), and
+> a save during the shutdown put the stale host back over the file on two
+> attempts in a row. `recover` also exits on the restart call before verifying.
+> Until the tool is rewritten, do this instead, after `diagnose` says
+> house-wide + drift:
+>
+> ```
+> curl -X POST -H "Authorization: Bearer $HA_TOKEN" -H 'Content-Type: application/json' \
+>      -d '{}' "$HA_URL/api/services/c4_repoint/run?return_response"
+> ```
+>
+> (or Developer tools → Actions → `c4_repoint.run`). It answers
+> `{"changed": true, "old": "<stale>", "host": "<new>"}` and reloads the entry;
+> no restart. If the entry is still in `setup_error` from fault 1, the reload it
+> schedules clears that too. Then §4. Full story: `COMMISSIONING_LOG.md`, 2026-12-02.
 
 ### 3b. If you only have a browser (the 2026-08-21 route)
 
@@ -406,6 +425,7 @@ On this HA build the `config_entries/remove` websocket command returns
 | 2026-07-16 | `10.0.0.29` | — | reservation follow-up opened |
 | 2026-08-12 | `10.0.0.33` | Nmap Tracker | throwaway `command_line` sensor, two restarts |
 | 2026-08-21 | `10.0.0.38` | Nmap Tracker, then `c4_scan.py` confirmed it | `shell_command.c4_repoint`, one restart |
+| 2026-12-02 | `10.0.0.34` | `sensor.c4_ip_watch`, confirmed from the Mac's ARP table | `c4_repoint.run` (in-memory, new custom component) after two file-rewrite attempts were clobbered |
 
 ---
 

@@ -128,6 +128,30 @@ python3 /config/c4_repoint.py 10.0.0.42
 Verify: `sensor.c4_ip_watch` and `sensor.c4_configured_host` should read the
 same address, and `binary_sensor.c4_ip_drift` should be `off`.
 
+## Installing the in-memory repoint (2026-12-02)
+
+`custom_components/c4_repoint/` is the repoint that replaced the file rewrite
+after two rewrites in a row were clobbered by Home Assistant's own saves of
+`core.config_entries` (`docs/COMMISSIONING_LOG.md`, 2026-12-02). It registers
+one service, `c4_repoint.run`, which updates the Control4 (or, with
+`target: coolmaster`, the CoolMaster) config entry's host **in memory** through
+`hass.config_entries.async_update_entry` and schedules a reload. HA then saves
+the store itself; no restart is involved and nothing can overwrite the change.
+It takes no address from the caller — the host always comes from
+`sensor.c4_ip_watch` / `sensor.cm_ip_watch` — so the worst any caller can do is
+point the entry at the machine owning the box's MAC (the §7 rule in
+`SECURITY_AND_OPERATIONS.md`, same as the fixed-argv `shell_command`).
+
+1. **File editor → `/config/custom_components/c4_repoint/`**: create the
+   folder and copy `__init__.py`, `manifest.json` and `services.yaml` from
+   `ha/custom_components/c4_repoint/` byte-for-byte (read back and compare).
+2. Add `c4_repoint:` at the top level of `configuration.yaml`.
+3. Check configuration — it will warn "Integration 'c4_repoint' not found"
+   until the restart, because custom integrations are scanned at boot — then
+   restart once. `c4_repoint.run` appears under Developer tools → Actions.
+
+Installed on the Green 2026-12-02 (that day's outage was repaired with it).
+
 ## The self-heal automations
 
 Added 2026-08-23, after the third occurrence. They act unattended, so the

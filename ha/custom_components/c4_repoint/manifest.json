@@ -1,0 +1,11 @@
+{
+  "domain": "c4_repoint",
+  "name": "Control4 / CoolMaster repoint",
+  "version": "1.0.0",
+  "documentation": "https://github.com/daschreiber/smarthome/blob/main/docs/OUTAGE_RECOVERY_RUNBOOK.md",
+  "codeowners": [],
+  "dependencies": [],
+  "requirements": [],
+  "iot_class": "local_polling",
+  "integration_type": "service"
+}

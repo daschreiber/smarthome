@@ -150,7 +150,11 @@ point the entry at the machine owning the box's MAC (the §7 rule in
    until the restart, because custom integrations are scanned at boot — then
    restart once. `c4_repoint.run` appears under Developer tools → Actions.
 
-Installed on the Green 2026-12-02 (that day's outage was repaired with it).
+The service forces the ARP sensor to refresh and waits for it before reading
+the address, so a reading up to twelve hours old is never the destination.
+
+Installed on the Green 2026-12-02 (that day's outage was repaired with it); the
+refresh step was copied there the same morning and loads at the next restart.
 
 ## The self-heal automations
 

@@ -11,8 +11,8 @@ restart.
 Service: c4_repoint.run  (optional data: {"target": "control4" | "coolmaster"})
 
 It takes no address from the caller. The target picks a fixed pair of
-(integration domain, ARP sensor) below, and the host always comes from that
-sensor — the same anchor shell_command.c4_repoint uses — so the worst a caller
+(integration domain, ARP sensor) below; the sensor is refreshed first, and the
+host always comes from that fresh reading — the same anchor shell_command.c4_repoint uses — so the worst a caller
 can do is point the entry at the machine that owns the box's MAC, and it is a
 no-op when that is already the host (SECURITY_AND_OPERATIONS.md §7).
 """
@@ -53,6 +53,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def run(call: ServiceCall) -> ServiceResponse:
         entry_domain, sensor = TARGETS[call.data["target"]]
+        # The ARP sensors poll every 12 hours, so a stale reading is the norm
+        # right after an outage (runbook §7). Force the scan now and wait for
+        # it, so the destination is where the box answers at this moment —
+        # the lookup-at-invocation the old shell_command did itself.
+        await hass.services.async_call(
+            "homeassistant", "update_entity", {"entity_id": sensor}, blocking=True
+        )
         state = hass.states.get(sensor)
         ip = state.state if state else None
         if not _valid_ip(ip):

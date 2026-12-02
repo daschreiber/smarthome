@@ -2644,17 +2644,19 @@ during the token hand-over; harmless.
 
 ### Follow-ups
 
-- [ ] **Rewrite the self-heal conditions** in `ha/c4_recovery.yaml` so they
+- [x] **Rewrite the self-heal conditions** in `ha/c4_recovery.yaml` so they
   work while the entry is *not* loaded: count from the entity registry (or
   `integration_entities('control4_core3_000FFF9F3B44')`, the title form,
   which goes through the registry) instead of the loaded-entities fallback;
   make `c4_auto_repoint` call `c4_repoint.run` instead of
   `shell_command.c4_repoint` + restart; same for the CoolMaster set. Tests in
   `tools/test_c4_recover.py` must assert the property against a *not-loaded*
-  entry — the existing ones all passed with the hole in place.
-- [ ] **Rewrite `tools/c4_recover.py`** to repoint via `c4_repoint.run` (no
+  entry — the existing ones all passed with the hole in place. *Done in the
+  repo the same day; see the note below. Not yet on the Green.*
+- [x] **Rewrite `tools/c4_recover.py`** to repoint via `c4_repoint.run` (no
   restart), and to survive the connection drop on `homeassistant.restart` if
   a restart is ever still needed. Record this entry's lesson in its docstring.
+  *Done the same day; see the note below.*
 - [ ] **DHCP reservations at the router — again.** The one reservation that
   was made (Core 3 → `.38`) did not survive this outage; find out whether it
   was lost, overridden, or never applied. Fifth time asking; the fix that
@@ -2664,3 +2666,36 @@ during the token hand-over; harmless.
 - [x] Owner confirmed a bulb moved (study desk light, 07:31).
 - [ ] Look at `vacuum.floor_6` and the two VSSL amps, which did not come back on
   their own.
+
+### 2026-12-02, later — the self-heal and the tool rewired in the repo
+
+Follow-up PR, same day, repo only (nothing on the Green changed yet).
+
+- `ha/c4_recovery.yaml`: every self-heal condition now counts
+  `integration_entities('control4_core3_000FFF9F3B44')` — the title form,
+  answered from the entity registry whether or not the entry is loaded —
+  instead of the bare domain form that read 0 in the fault. The CoolMaster
+  set counts the fixed `climate.l1_*` units (the coolmaster entry's title is
+  just the address it was added at). The 80% house-wide line, the kill
+  switch and the six-hour brake are unchanged. `c4_auto_repoint` and
+  `cm_auto_repoint` call `c4_repoint.run` with `target` only, with
+  `continue_on_error`, then refresh the configured-host sensor, wait up to
+  three minutes on the same 80% line and report `is back` / `did not come
+  back` / `auto-repoint failed` themselves. No automation restarts Home
+  Assistant or calls a `shell_command` any more; the `shell_command`s stay
+  defined as the tool's `--legacy-restart` fallback.
+- `tools/c4_recover.py`: `recover` / `repoint` call
+  `POST /api/services/c4_repoint/run?return_response` with `{"target":
+  "control4"}`, keep eight minutes between the reload and the repoint's
+  reload, and verify by polling the entry state and the light count. The file
+  rewrite + restart survives only as `--legacy-restart`, with the restart
+  call tolerant of the dropped connection.
+- `tools/test_c4_recover.py`: 66 tests stdlib-only (88 with pyyaml). New:
+  the automations' templates are rendered with jinja2 against a model of HA's
+  `integration_entities()` and a config entry that is NOT loaded; the old
+  YAML fails nine of them. The fake HA gained `c4_repoint.run`, a dropped
+  connection on restart, and a stale host-sensor reading.
+- Still to do on the Green: replace the two self-heal automation blocks in
+  `configuration.yaml` with the ones from `ha/c4_recovery.yaml`, check
+  configuration, reload Automations. **Do not rename the Control4 config
+  entry in the UI** from now on — the count depends on its title.

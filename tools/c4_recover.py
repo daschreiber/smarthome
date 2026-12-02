@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Control4 outage recovery — diagnose and repair the Home Assistant link.
 
-The house has now lost Control4 to a power cut twice (2026-08-12, 2026-08-21)
-with the same shape both times: every Control4-backed entity goes
-`unavailable` — all the lights, the underfloor-heating valves, the KNX
-changeover relays — while the CoolMaster A/C bridge, the native KNX covers
-and the media players keep working, because they do not go through the Core 3.
-Two faults stack up (docs/OUTAGE_RECOVERY.md tells the longer story):
+The house has now lost Control4 to a power cut four times (most recently
+2026-08-12, 2026-08-21 and 2026-12-02) with the same shape each time: every
+Control4-backed entity goes `unavailable` — all the lights, the
+underfloor-heating valves, the KNX changeover relays — while the CoolMaster
+A/C bridge, the native KNX covers and the media players keep working, because
+they do not go through the Core 3. Two faults stack up
+(docs/OUTAGE_RECOVERY.md tells the longer story):
 
   1. Boot-before-internet. Home Assistant comes back before the fibre does,
      the Control4 cloud auth call dies mid-request, and the config entry is
@@ -25,13 +26,30 @@ Area assignment, so delete-and-re-add is the one move that must not happen.
     python3 tools/c4_recover.py diagnose       # read-only, always start here
     python3 tools/c4_recover.py recover --yes  # reload, repoint if needed
 
-The `repoint` step needs the one-time HA-side bundle installed (ha/README.md:
-c4_scan.py, c4_repoint.py and the c4_recovery.yaml block). Without it the tool
-still diagnoses the fault and prints the manual File-editor procedure with the
-addresses filled in.
+The repoint (2026-12-02 lesson). Until that outage the repoint rewrote
+/config/.storage/core.config_entries through `shell_command.c4_repoint` and
+restarted Home Assistant. That no longer sticks on this install: HA saves
+that store FROM MEMORY whenever any config entry changes — SmartThings,
+Roborock and the Samsung TVs do so constantly — and a save during the
+shutdown wrote the stale host back over the file on two attempts in a row.
+The tool also died on the restart call itself ("Remote end closed connection
+without response") before its own verify loop ran. So the repoint now goes
+through `c4_repoint.run` (ha/custom_components/c4_repoint, installed on the
+Green that morning): it updates the entry's host IN MEMORY via HA's own API,
+so HA saves the store itself and nothing can clobber it, and schedules a
+reload — no restart. The service takes NO address from anyone: `target`
+names the box, the host comes from a fresh read of `sensor.c4_ip_watch`.
+This tool sends exactly that, then verifies by polling the entry state and
+the light count. `--ip` is only what the run EXPECTS the entry to land on.
+
+The old path survives as `--legacy-restart` for a Green where the custom
+component is not installed, with the restart call tolerant of the dropped
+connection. Without any HA-side bundle the tool still diagnoses the fault and
+prints the manual File-editor procedure with the addresses filled in.
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -47,7 +65,16 @@ DOMAIN = "control4"
 
 IP_SENSOR = "sensor.c4_ip_watch"           # ARP-observed IP of CORE3_MAC
 HOST_SENSOR = "sensor.c4_configured_host"  # host inside the config entry
-REPOINT_SERVICE = ("shell_command", "c4_repoint")
+# In-memory repoint through HA's own API (ha/custom_components/c4_repoint).
+# Its only input is which box; the address is never ours to send.
+REPOINT_SERVICE = ("c4_repoint", "run")
+REPOINT_DATA = {"target": DOMAIN}
+# The 2026-08-21 file rewrite, kept for --legacy-restart only (see docstring).
+LEGACY_REPOINT_SERVICE = ("shell_command", "c4_repoint")
+# apis.control4.com rate-limits fast retries and then drops connections in a
+# way that looks exactly like wrong credentials (2026-07-16). A repoint ends
+# in a reload, so it keeps the same distance from the reload before it.
+RELOAD_SPACING = 8 * 60
 
 MAP_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "data", "entity_map.json")
@@ -60,6 +87,11 @@ LOG_HOST = re.compile(r"Control4 controller at (\d+\.\d+\.\d+\.\d+)")
 
 class HaError(RuntimeError):
     pass
+
+
+class HaDisconnected(HaError):
+    """Home Assistant closed the connection without answering — what a
+    restart looks like from the outside (2026-12-02)."""
 
 
 def valid_ip(value):
@@ -97,6 +129,10 @@ class Ha:
                 ) from exc
             return exc.code, body
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, (http.client.RemoteDisconnected, ConnectionResetError,
+                                   BrokenPipeError)):
+                raise HaDisconnected(f"{self.base} dropped the connection: {reason}") from exc
             raise HaError(f"cannot reach {self.base}: {exc}") from exc
 
     def json(self, path, payload=None, timeout=None):
@@ -114,6 +150,15 @@ class Ha:
     def states(self):
         return {s["entity_id"]: s for s in self.json("/api/states")}
 
+    def has_service(self, domain, service):
+        """Is this service registered? Asked up front, because HA answers a
+        bare 400 both for an unknown service and for a refused call, and the
+        two need different advice."""
+        for row in self.json("/api/services") or []:
+            if row.get("domain") == domain:
+                return service in (row.get("services") or {})
+        return False
+
     def state_of(self, entity_id):
         status, body = self.request(f"/api/states/{entity_id}")
         return json.loads(body)["state"] if status == 200 else None
@@ -122,11 +167,31 @@ class Ha:
         status, body = self.request("/api/error_log")
         return body if status == 200 else ""
 
-    def call(self, domain, service, data):
-        status, body = self.request(f"/api/services/{domain}/{service}", data)
+    def call(self, domain, service, data, return_response=False):
+        """Call a service. With `return_response` the service's own answer
+        (the `service_response` half of HA's reply) comes back as a dict."""
+        path = f"/api/services/{domain}/{service}"
+        if return_response:
+            path += "?return_response"
+        status, body = self.request(path, data)
         if status >= 400:
             raise HaError(f"{domain}.{service} failed: HTTP {status} {body[:200]}")
-        return body
+        if not return_response:
+            return body
+        try:
+            return json.loads(body).get("service_response") or {}
+        except (ValueError, AttributeError) as exc:
+            raise HaError(f"{domain}.{service} answered something that is not JSON: "
+                          f"{body[:200]}") from exc
+
+    def restart(self):
+        """`homeassistant.restart` — and the dropped connection that follows
+        it is the expected answer, not a failure (2026-12-02: the tool exited
+        here, before its own verify loop ran)."""
+        try:
+            self.call("homeassistant", "restart", {})
+        except HaDisconnected:
+            print("  (Home Assistant closed the connection as it went down — expected)")
 
 
 def control4_light_entities():
@@ -285,9 +350,34 @@ def wait_for_restart(ha, polls=30, every=10):
     return False
 
 
+def service_missing(exc):
+    """HA answers 400 'Service not found' for a service nobody registered."""
+    text = str(exc).lower()
+    return "not found" in text or "400" in text
+
+
+def install_repoint_component(host, ip):
+    """What to do when c4_repoint.run is not registered on this Home
+    Assistant: install the custom component (the repair that works), or fall
+    back to the legacy restart knowingly."""
+    print()
+    print("c4_repoint.run is not defined on this Home Assistant, so the in-memory")
+    print("repoint cannot run. Two ways forward:")
+    print()
+    print("  1. Install the custom component (ha/README.md, \"Installing the in-memory")
+    print("     repoint\"): copy ha/custom_components/c4_repoint/ into /config, add")
+    print("     `c4_repoint:` to configuration.yaml, restart once, re-run this tool.")
+    print("  2. Re-run with --legacy-restart to rewrite .storage via")
+    print("     shell_command.c4_repoint and restart. Know that this was clobbered by")
+    print("     Home Assistant's own saves twice on 2026-12-02 (docs/COMMISSIONING_LOG.md).")
+    if host:
+        print()
+        print(f"  (host in the entry: {host}    controller now at: {ip or 'unknown'})")
+
+
 def manual_repoint(host, ip):
-    """What to do by hand when the HA-side bundle isn't installed. This is the
-    2026-08-12 procedure, with the addresses filled in."""
+    """What to do by hand when no HA-side bundle at all is installed. This is
+    the 2026-08-12 procedure, with the addresses filled in."""
     print()
     print("The shell_command isn't installed on this Home Assistant, so the repoint")
     print("has to be done by hand — File editor add-on, Settings → Add-ons:")
@@ -314,30 +404,97 @@ def manual_repoint(host, ip):
         print(f"  (host in the entry: {host}    controller now at: {ip or 'unknown'})")
 
 
-def repoint(ha, ip, attempts=2):
-    """Rewrite the entry's host and restart, up to twice.
+def keep_reload_spacing(reloaded_at):
+    """A repoint ends in a reload of the entry, which is a Control4 cloud auth
+    attempt. If this run has already reloaded once, keep the eight minutes the
+    2026-07-16 rule demands between the two (at most two per incident)."""
+    if reloaded_at is None:
+        return
+    remaining = RELOAD_SPACING - (time.time() - reloaded_at)
+    if remaining > 0:
+        print(f"  waiting {int(remaining)} s: eight minutes between cloud-auth attempts "
+              "(the 2026-07-16 rule) …")
+        time.sleep(remaining)
+
+
+def repoint(ha, ip, reloaded_at=None, polls=18, every=10):
+    """Repoint the entry IN MEMORY through c4_repoint.run and wait for the
+    reload it schedules. No file is rewritten and nothing restarts.
+
+    Returns True when Control4 is back, False when it is not, and None when
+    the service is not registered on this Home Assistant (the caller then
+    says how to install it). `ip` is what this run EXPECTS the entry to land
+    on — the service itself reads the address from sensor.c4_ip_watch and
+    takes none from us, by design (docs/SECURITY_AND_OPERATIONS.md §7)."""
+    if not ha.has_service(*REPOINT_SERVICE):
+        print(f"{REPOINT_SERVICE[0]}.{REPOINT_SERVICE[1]} is not defined here.")
+        return None
+    keep_reload_spacing(reloaded_at)
+    print(f"repointing the {DOMAIN} entry via {REPOINT_SERVICE[0]}.{REPOINT_SERVICE[1]} "
+          f"(expecting it to land on {ip}) …")
+    # A refusal (sensor not an address, two entries) comes back as an HaError
+    # with HA's message and ends the run — the right outcome, since the
+    # service changed nothing and says why.
+    answer = ha.call(*REPOINT_SERVICE, dict(REPOINT_DATA), return_response=True)
+    host = answer.get("host")
+    if answer.get("changed"):
+        print(f"  repointed {answer.get('old') or '?'} -> {host}; reload scheduled")
+    else:
+        print(f"  unchanged: the entry already points at {host}")
+    # HA saves core.config_entries itself within seconds; the host sensor
+    # reads that file hourly. Force it so the drift sensor clears by itself
+    # and the next diagnose reads what HA actually persisted.
+    ha.call("homeassistant", "update_entity", {"entity_id": HOST_SENSOR})
+    if host != ip:
+        # The service points at whatever owns the Core 3's MAC. Somewhere
+        # neither expected nor previous means the scan saw another machine;
+        # calling again would only write it again.
+        print(f"  the entry landed on {host}, not the {ip} this run expected.")
+        return False
+    if not answer.get("changed"):
+        print("  so the drift was a stale reading, and no reload was scheduled. If the")
+        print("  house is still down this is fault 1, not an address: `reload --yes`,")
+        print("  eight minutes after the last reload.")
+        return False
+    for _ in range(polls):
+        time.sleep(every)
+        _, state = find_entry_id(ha)
+        down, total, _ = health(ha)
+        print(f"  entry {state or 'state unknown'}; {total - down}/{total} lights back")
+        if total and down == 0:
+            return True
+    print("  host is correct but Control4 still won't set up.")
+    return False
+
+
+def repoint_legacy(ha, ip, attempts=2):
+    """The 2026-08-21 repoint: rewrite the entry's host in .storage and
+    restart, up to twice. --legacy-restart only.
 
     Twice because Home Assistant holds config entries in memory and rewrites
     .storage on its own schedule: if it saves between our write and the
-    restart, our edit is gone. The 2026-08-12 recovery needed two boots for
-    the same reason. The second attempt is the belt, not the norm."""
+    restart, our edit is gone. On 2026-12-02 it did so on BOTH attempts,
+    which is why this is no longer the default (see the module docstring).
+    Returns None when the shell_command is not registered."""
     before, _ = configured_host(ha)
     for attempt in range(1, attempts + 1):
-        print(f"repointing the {DOMAIN} entry to {ip} (attempt {attempt}/{attempts}) …")
+        print(f"repointing the {DOMAIN} entry to {ip} (attempt {attempt}/{attempts}, "
+              "legacy file rewrite + restart) …")
         try:
             # No service data: the shell_command is a fixed argv that resolves
             # the controller's address from ARP itself, precisely so nothing a
             # caller sends can reach a shell (ha/c4_recovery.yaml). `ip` here
             # is what we EXPECT it to land on, and what we verify below.
-            out = ha.call(*REPOINT_SERVICE, {})
+            out = ha.call(*LEGACY_REPOINT_SERVICE, {})
             print(f"  {out.strip()[:200] or 'shell_command accepted'}")
         except HaError as exc:
-            if "not found" in str(exc).lower() or "400" in str(exc):
-                print(f"  {REPOINT_SERVICE[0]}.{REPOINT_SERVICE[1]} is not defined here.")
-                return False
+            if service_missing(exc):
+                print(f"  {LEGACY_REPOINT_SERVICE[0]}.{LEGACY_REPOINT_SERVICE[1]} "
+                      "is not defined here.")
+                return None
             raise
         print("  restarting Home Assistant …")
-        ha.call("homeassistant", "restart", {})
+        ha.restart()
         if not wait_for_restart(ha):
             return False
         host, _ = configured_host(ha)
@@ -361,20 +518,21 @@ def repoint(ha, ip, attempts=2):
     return False
 
 
-def recover(ha, yes, force=False):
+def recover(ha, yes, force=False, legacy=False):
     state = diagnose(ha)
     print()
     if state["healthy"]:
         return 0
     # A reload drops every Control4 device for a few seconds and a repoint
-    # restarts Home Assistant outright. Neither is a proportionate answer to
+    # changes the config entry and reloads it too (restarts Home Assistant
+    # outright, with --legacy-restart). Neither is a proportionate answer to
     # one dead channel, and diagnose has just said so — so don't do it behind
     # its own advice (Codex review, PR #101).
     if state["verdict"] == "partial" and not force:
         print(f"Refusing: {state['down']} of {state['total']} lights are down, which is a")
         print("partial fault. Reloading the entry would interrupt every device that is")
-        print("still working, and a repoint would restart Home Assistant. Fix the named")
-        print("devices, or pass --force if you are sure the integration is the problem.")
+        print("still working, and a repoint reloads it as well. Fix the named devices,")
+        print("or pass --force if you are sure the integration is the problem.")
         return 2
     if not state["entry_id"]:
         print("Cannot continue: no Control4 config entry found. Pass --entry-id, or check")
@@ -387,7 +545,9 @@ def recover(ha, yes, force=False):
 
     # Fault 1 first: it is the cheap one, and it is also what exposes fault 2
     # (the reload's own timeout is what names the stale host).
+    reloaded_at = None
     if not state["drifted"]:
+        reloaded_at = time.time()
         if reload_entry(ha, state["entry_id"]):
             print("\nRecovered by reload. Control4 is back.")
             return 0
@@ -408,12 +568,17 @@ def recover(ha, yes, force=False):
         print("healthy (the native Control4 app), then reload again.")
         return 2
 
-    if repoint(ha, ip):
+    result = (repoint_legacy(ha, ip) if legacy
+              else repoint(ha, ip, reloaded_at=reloaded_at))
+    if result:
         print(f"\nRecovered by repoint: {host or '?'} -> {ip}. Control4 is back.")
         print("Follow-up: give the Core 3 a DHCP reservation at the router (10.0.0.138)")
-        print("so this cannot happen a third time.")
+        print("so this cannot happen a fifth time.")
         return 0
-    manual_repoint(host, ip)
+    if result is None:
+        (manual_repoint if legacy else install_repoint_component)(host, ip)
+    else:
+        print("\nNot recovered. docs/OUTAGE_RECOVERY_RUNBOOK.md §3 from here, by hand.")
     return 1
 
 
@@ -423,14 +588,20 @@ def main():
     ap.add_argument("--url", default=os.environ.get("HA_URL"))
     ap.add_argument("--token", default=os.environ.get("HA_TOKEN"))
     ap.add_argument("--entry-id", help="skip config-entry lookup")
-    ap.add_argument("--ip", help="repoint: the address to expect the entry to land on "
-                                 "(the service resolves it by MAC; to force a different "
-                                 "one, run ha/c4_repoint.py on the Green directly)")
+    ap.add_argument("--ip", help="repoint: the address to EXPECT the entry to land on. "
+                                 "It is never sent — the service resolves the Core 3 by "
+                                 "MAC itself; to force a different one, run "
+                                 "ha/c4_repoint.py on the Green directly")
     ap.add_argument("--yes", action="store_true",
                     help="actually change things (without it, everything is a dry run)")
     ap.add_argument("--force", action="store_true",
                     help="recover: act even on a partial fault, where most devices "
                          "are still working")
+    ap.add_argument("--legacy-restart", action="store_true",
+                    help="repoint/recover: rewrite .storage via shell_command.c4_repoint "
+                         "and restart Home Assistant instead of calling c4_repoint.run. "
+                         "Only for a Green without the custom component: HA's own saves "
+                         "clobbered this twice on 2026-12-02")
     args = ap.parse_args()
 
     if not args.url or not args.token:
@@ -458,15 +629,24 @@ def main():
                 sys.exit(f"Need a target address: pass --ip, or install {IP_SENSOR}.")
             if not args.yes:
                 host, _ = configured_host(ha)
-                print(f"Dry run: would repoint {host or 'the entry'} -> {ip} and restart "
-                      "Home Assistant. Re-run with --yes.")
+                if args.legacy_restart:
+                    print(f"Dry run: would rewrite .storage to move {host or 'the entry'} -> "
+                          f"{ip} via shell_command.c4_repoint and restart Home Assistant. "
+                          "Re-run with --yes.")
+                else:
+                    print(f"Dry run: would call c4_repoint.run (target control4, no address "
+                          f"sent), expect the entry to move {host or '?'} -> {ip}, and wait "
+                          "for the reload. Re-run with --yes.")
                 return 0
-            if repoint(ha, ip):
+            result = repoint_legacy(ha, ip) if args.legacy_restart else repoint(ha, ip)
+            if result:
                 print(f"\nControl4 is back on {ip}.")
                 return 0
-            manual_repoint(configured_host(ha)[0], ip)
+            if result is None:
+                (manual_repoint if args.legacy_restart
+                 else install_repoint_component)(configured_host(ha)[0], ip)
             return 1
-        return recover(ha, args.yes, args.force)
+        return recover(ha, args.yes, args.force, args.legacy_restart)
     except HaError as exc:
         sys.exit(str(exc))
 

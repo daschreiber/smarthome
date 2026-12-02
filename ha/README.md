@@ -9,7 +9,8 @@ through the File editor add-on.
 | --- | --- | --- |
 | `c4_scan.py` | `/config/c4_scan.py` | Finds a device's current IP by MAC (UDP sweep + `/proc/net/arp`), with no add-ons, no root and no nmap. |
 | `c4_repoint.py` | `/config/c4_repoint.py` | Rewrites the Control4 config entry's host in place, atomically, keeping credentials and every Stage 5 rename. Finds the address itself with `--mac`, or takes one on the command line. |
-| `c4_recovery.yaml` | block in `configuration.yaml` | The `shell_command`s that drive the repoints, the watch sensors, the self-baselining IP-drift alerts, and the self-heal automations — for the Control4 Core 3 and, since 2026-09-03, the CoolMaster bridge. |
+| `c4_recovery.yaml` | block in `configuration.yaml` | The watch sensors, the self-baselining IP-drift alerts, and the self-heal automations — for the Control4 Core 3 and, since 2026-09-03, the CoolMaster bridge. Since 2026-12-02 the automations repoint through `c4_repoint.run` (below); the `shell_command`s in the block are the legacy file rewrite, kept for `tools/c4_recover.py --legacy-restart`. |
+| `custom_components/c4_repoint/` | `/config/custom_components/c4_repoint/` | The in-memory repoint service, `c4_repoint.run`. The self-heal and the tool both go through it since 2026-12-02. |
 | `homekit_covers.yaml` | block in `configuration.yaml` | Deprecated 2026-07-26; see the file's own header. |
 | `artframes_keypad.yaml` | block in `configuration.yaml` + one line in `secrets.yaml` | Since 2026-09-16: Night and Morning pressed on the wall keypad, or by Alexa, Siri / Apple Home or the HA dashboard, reach the app's picture-Frame follower. A `knx: event:` on the scene group address(es), a `rest_command` to the app, and one automation on both the KNX bus event and the service call. |
 
@@ -112,6 +113,10 @@ One-time, ~5 minutes, no restart needed until the last step.
    `input_datetime` helpers, and those are only created at boot.
 6. **Turn `input_boolean.c4_self_heal` on.** It defaults to off after a fresh
    install, and nothing below acts while it is off.
+7. **Install the in-memory repoint** (next section). Since 2026-12-02 both
+   repoint automations call `c4_repoint.run`; without the component they
+   fail cleanly ("auto-repoint failed", nothing changed) and the house waits
+   for a human.
 
 Do not add a template to the `shell_command` while merging. Home Assistant
 runs a templated `shell_command` through a shell, which would hand every
@@ -156,6 +161,15 @@ the address, so a reading up to twelve hours old is never the destination.
 Installed on the Green 2026-12-02 (that day's outage was repaired with it); the
 refresh step was copied there the same morning and loads at the next restart.
 
+**Updating the self-heal to use it** (the repo change of 2026-12-02, not yet
+on the Green at the time of writing): replace the `automation
+manual_c4_selfheal:` and `automation manual_cm_selfheal:` blocks in
+`configuration.yaml` with the ones in `c4_recovery.yaml` (the two blocks are
+the only thing that changed; the sensors, helpers and the two alerts are as
+they were), **Developer tools → YAML → Check configuration**, then reload
+**Automations**. No restart. Then read the next section's "how it counts"
+bullet before touching the Control4 entry in the UI.
+
 ## The self-heal automations
 
 Added 2026-08-23, after the third occurrence. They act unattended, so the
@@ -165,31 +179,51 @@ conditions matter more than the actions:
 | --- | --- | --- |
 | Fault | Cloud auth died while the fibre was still coming up | Core 3 took a new DHCP lease |
 | Fires on | `homeassistant.start`, after a 3-minute settle | `binary_sensor.c4_ip_drift` on for 30 minutes |
-| Does | Refreshes both address sensors, then reloads the config entry up to 3× at 8-minute spacing | Rewrites the entry's host via `shell_command.c4_repoint`, then restarts |
-| Refuses unless | Control4 entities exist in the registry | 80%+ of them are `unavailable`, both addresses are real IPv4 and disagree, and no auto-repoint in the last 6 hours |
-| Notifies | Only if all three reloads failed — plus the confirmation for a repoint that worked, on the way back up | `repointing now` before, then `auto-repoint failed` if the rewrite exits non-zero |
+| Does | Refreshes both address sensors, then — only if 80%+ of the Control4 entities are `unavailable` — reloads the config entry up to 3× at 8-minute spacing | Calls `c4_repoint.run` (`target: control4`, **no address**), which moves the entry's host in memory to the ARP-observed one and reloads it; then refreshes `sensor.c4_configured_host` and waits up to 3 minutes for the entities |
+| Refuses unless | Control4 entities exist in the registry (title form, so the answer is the same loaded or not) | 80%+ of them are `unavailable`, both addresses are real IPv4 and disagree, and no auto-repoint in the last 6 hours |
+| Notifies | Only if all three reloads failed | `repointing now` before; then `Control4 is back` (with old → new), `did not come back` (entities still down after the reload) or `auto-repoint failed` (the service refused; nothing changed) |
 
-Three things to know about the shape of it:
+**How it counts (2026-12-02).** Every condition used to read
+`integration_entities('control4')`. Home Assistant resolves that by config
+entry **title** first and otherwise falls back to the entities currently
+**loaded** — and our entry's title is `control4_core3_000FFF9F3B44`, so the
+fallback was always taken, and it is empty while the entry sits in
+`setup_error`. Both automations fired on time on every outage boot since the
+install and ended in `failed_conditions`. They now count
+`integration_entities('control4_core3_000FFF9F3B44')`, which goes through the
+entity registry and is 178 whether or not the entry is loaded; the CoolMaster
+set counts the fixed `climate.l1_*` unit population instead, because the
+coolmaster entry's title is just the address it was added at. Two
+consequences: **do not rename the Control4 config entry in the UI** (the
+count would be empty again and the self-heal silently off), and the tests in
+`tools/test_c4_recover.py` now render every condition against a model of a
+*not-loaded* entry, so a template that only works on a healthy house fails
+the suite.
+
+Four things to know about the shape of it:
 
 - **The eight-minute spacing is not padding.** `apis.control4.com` rate-limits
   fast retries and then drops connections in a way that looks exactly like
   wrong credentials (2026-07-16). One attempt, then wait.
 - **The repoint waits out the reload.** Its 30-minute hold is longer than the
-  reload's 27-minute budget on purpose — overlapping them would restart the
-  house in the middle of a recovery that was about to work by itself.
-- **The six-hour brake survives the restart it causes.** Without it, a
-  controller that answers ARP at an address it cannot actually be reached on
-  would rewrite-and-reboot forever. `input_datetime.c4_last_auto_repoint` is
-  stamped *before* the rewrite, so a repoint that dies half way still burns
-  the window.
-- **No message claims success before the rewrite has happened.** The repoint
-  script ends at `homeassistant.restart` and never returns, and persistent
-  notifications do not survive a restart — so a "repointed" message sent from
-  there would be both premature and, on the path where it was true, erased
-  seconds later. It sends `repointing now` instead, and the confirmation comes
-  from `c4_reload_after_boot` on the way back up. Every message on this fault
-  shares one push `tag`, so the phone always holds the latest one rather than
-  a stack ending in the most optimistic.
+  reload's 27-minute budget on purpose — the repoint ends in a reload of its
+  own, and a second cloud-auth attempt on the heels of the first is the fast
+  retry the eight-minute rule forbids.
+- **The six-hour brake is stamped first.** Without it, a controller that
+  answers ARP at an address it cannot actually be reached on would
+  repoint-and-reload forever. `input_datetime.c4_last_auto_repoint` is stamped
+  *before* the service call, so an attempt that dies half way still burns the
+  window.
+- **No message claims success before anything has happened — and the result
+  is reported right after the reload.** Until 2026-12-02 the repoint ended at
+  `homeassistant.restart`, which never returned and erased every persistent
+  notification, so success could only be confirmed by `c4_reload_after_boot`
+  on the boot that followed. Nothing restarts now: the automation calls
+  `c4_repoint.run` with `continue_on_error`, so a refusal is reported rather
+  than left as the last word, waits for the entities on the same 80% line,
+  and sends `Control4 is back` or `Control4 did not come back` itself. Every
+  message on this fault shares one push `tag`, so the phone always holds the
+  latest one rather than a stack ending in the most optimistic.
 
 ### CoolMaster (2026-09-03)
 
@@ -201,8 +235,8 @@ address and cannot follow a move. Three more automations in
 | | Does |
 | --- | --- |
 | `cm_ip_drift_alert` | Detects, 5-minute debounce. |
-| `cm_auto_repoint` | Acts: same conditions as `c4_auto_repoint`, a 35-minute hold, and it stands down while `binary_sensor.c4_ip_drift` is on — so when both boxes move on one boot the Control4 repoint goes first and this one fires on the boot that follows. Never two restarts racing. |
-| `cm_after_boot` | Refreshes both CoolMaster sensors three minutes into every boot, and if that boot was the repoint's own restart, reports the outcome. |
+| `cm_auto_repoint` | Acts: same conditions as `c4_auto_repoint` on the `climate.l1_*` population, a 35-minute hold, and it stands down while `binary_sensor.c4_ip_drift` is on — so when both boxes move on one boot the Control4 repair goes first and this one follows once its drift has cleared. Calls `c4_repoint.run` with `target: coolmaster`, refreshes `sensor.cm_configured_host`, waits for the units, reports under the `cm_auto_repoint` tag. |
+| `cm_after_boot` | Refreshes both CoolMaster sensors three minutes into every boot. (It also used to confirm a repoint on the boot that followed it; the repoint no longer restarts and reports for itself.) |
 
 The two that act ride the kill switch; the alert, like Control4's, always
 fires and says whether self-heal is on. Both repoints also re-evaluate when
@@ -220,8 +254,14 @@ before any deliberate maintenance that makes the house look like an outage —
 pulling the Core 3's power, moving it between switch ports, or a KNX
 commissioning session that takes the lights down.
 
-`tools/c4_recover.py` is unchanged and still the deliberate, human-driven
-path. An outage is one command from anywhere the Green is reachable:
+`tools/c4_recover.py` is the same repair driven by hand, and since 2026-12-02
+it repoints the same way: `recover` reloads once, then calls `c4_repoint.run`
+(sending `target` only — never an address), keeps the eight minutes between
+the two cloud-auth attempts, and verifies by polling the entry state and the
+light count. No restart. The file rewrite survives only as
+`--legacy-restart`, for a Green without the component, and its restart call
+now tolerates the dropped connection that used to kill the tool. An outage is
+one command from anywhere the Green is reachable:
 
 ```
 export HA_URL=http://10.0.0.69:8123        # or the Nabu Casa URL
@@ -229,5 +269,9 @@ export HA_TOKEN=<admin long-lived token>
 python3 tools/c4_recover.py diagnose
 python3 tools/c4_recover.py recover --yes
 ```
+
+Tests: `python3 -m unittest tools.test_c4_recover` (stdlib only; with
+`pyyaml` installed the structural YAML checks run too, e.g.
+`uv run --with pyyaml python -m unittest tools.test_c4_recover`).
 
 The full story and the by-hand fallback: [docs/OUTAGE_RECOVERY.md](../docs/OUTAGE_RECOVERY.md).

@@ -2491,3 +2491,176 @@ relay once (`systemTargets` dedupes by entity).
 Two other relays also serve two rooms and are still filed under the first
 one only: "Lounge+Dining" (under Lounge) and "Guest Bathroom+Small Guest
 room" (under Guest Bathroom). Same fix applies if those rooms want a toggle.
+
+## 2026-12-02 — Fourth power outage: the file-rewrite repoint stopped sticking; the repoint now goes through HA's own API
+
+### Symptom
+
+Power cut on the afternoon of 2026-12-01; the Green booted at 16:23 house
+time. The app showed **143 devices not responding**: all 115 Control4 lights
+and all 15 underfloor-heating zones `unavailable`, while the 12 CoolMaster
+A/C zones and the 13 native KNX shades kept working — the house-wide
+Control4 signature of 2026-08-12 and 2026-08-21, once more. Collateral on the
+same boot: 26 of 63 media players, 54 of 55 Eight Sleep entities and one
+vacuum `unavailable`. Twelve hours later nothing had healed itself, so the
+owner handed the repair to a session on the dev Mac (on the LAN, so
+`http://10.0.0.69:8123` was reachable and the Nabu Casa URL was not needed).
+
+### What `diagnose` showed
+
+```
+Control4 lights unavailable : 145/145
+config entry               : 01KXNFCWBT03Q8AYV6W97R90P1 (setup_error)
+configured host            : 10.0.0.38  [sensor.c4_configured_host]
+controller answering ARP at: 10.0.0.34
+VERDICT: the Core 3 moved — 10.0.0.38 -> 10.0.0.34. The entry needs a repoint.
+```
+
+Both faults again, in the usual order: cloud auth died at the boot-before-
+internet (`setup_error`), and the Core 3 had taken a new lease behind it.
+**The 2026-09-03 DHCP reservation for the Core 3 did not hold** — the router
+handed `00:0f:ff:9f:3b:44` `10.0.0.34`, confirmed from the Mac's own ARP
+table, not just from `sensor.c4_ip_watch`.
+
+### What `recover --yes` did, and why it failed twice
+
+1. The tool saw the drift, skipped the reload, called
+   `shell_command.c4_repoint` and issued the restart — then **exited on the
+   restart call itself** ("Remote end closed connection without response"),
+   before its own wait-and-verify loop ran. HA did restart. It came back with
+   the entry in `setup_retry`, reason "Timeout connecting to Control4
+   controller at 10.0.0.38": cloud auth now passed (fault 1 gone), but the
+   stored host was `.38` again.
+2. The documented second attempt, by hand (§3b): the repoint service was
+   called with `return_response`, and 27 seconds later confirmed the file —
+   `unchanged: control4 already points at 10.0.0.34`. Restart immediately.
+   The boot came up dialling `.38` again.
+
+So the write lands and is then **overwritten from memory**. Home Assistant
+saves `core.config_entries` as a whole whenever any entry changes, and this
+install now changes entries constantly: SmartThings refreshes its token
+~40 s into every boot, Roborock does the same periodically, and the Samsung
+TVs are updated on every SSDP announcement. A save during the shutdown that
+followed each write put the in-memory `.38` back over the file. The
+2026-08-21 repair worked by the same mechanism only because fewer things
+were saving the store then. This is the clobber the tool's "attempt 2/2" was
+written for, and two attempts in a row were not enough.
+
+The other in-memory routes were checked and closed: the Control4 integration
+(core, 2026.9.0) has **no reconfigure or reauth flow**, and its user flow
+calls `_abort_if_unique_id_configured()` with no `updates=`, so re-adding
+would only abort as already configured. `python_script` was tried next and
+refused — its sandbox exposes `hass.states`, `hass.services` and `hass.bus`
+only ("Not allowed to access HomeAssistant.config_entries"). It is removed
+again.
+
+### The repair that worked: `custom_components/c4_repoint`
+
+A twelve-line custom integration (`ha/custom_components/c4_repoint/`,
+installed via the File editor API with byte-exact read-back) that registers
+one service, **`c4_repoint.run`**. It takes **no address** from the caller:
+`target` picks `control4` or `coolmaster`, the host always comes from that
+box's ARP sensor (`sensor.c4_ip_watch` / `sensor.cm_ip_watch`), and it
+refuses anything that is not an IPv4 address. It then calls
+`hass.config_entries.async_update_entry(...)` and schedules a reload — so HA
+saves the store itself, nothing can clobber it, and **no restart is needed
+for the repoint**. `configuration.yaml` gained one key, `c4_repoint:`.
+
+Sequence, house time: 07:05 restart (to load the component; the fourth boot
+of the morning, each ≥ 8 minutes apart for the cloud-auth rule), 07:08
+`c4_repoint.run` → `{"changed": true, "old": "10.0.0.38", "host":
+"10.0.0.34"}`, entry `loaded` ten seconds later.
+
+### Core 3 address: before `10.0.0.38`, after `10.0.0.34`
+
+Runbook §0 and §8 updated. MAC unchanged, `00:0f:ff:9f:3b:44`.
+
+### Verification (runbook §4)
+
+```
+entry=loaded devices=179 entities=178 light=0/168 climate=0/31 cover=0/48
+observed=10.0.0.34 configured=10.0.0.34 drift=off
+```
+
+`sensor.c4_configured_host` was forced after the repoint and read `.34` from
+`.storage` — the proof that HA persisted it. Exactly one Control4 drift
+automation (`automation.control4_ip_drift_alert`; the CoolMaster one is its
+own). No persistent notifications left. Round trip on
+**`light.knx_dimmer_left_corridor_lights` (Left Corridor lights)**: on at
+07:10:37 with brightness 255, off at 07:11:28, both confirmed by state
+feedback from the director. (A first `turn_on` without a brightness did not
+change the state; with `brightness_pct: 100` it did.) **Physical confirmation:**
+at 07:31 the owner, in his study, watched `light.knx_switch_daniel_study_desk_light`
+come on and go off on command — the bulb moved.
+
+### Why self-heal did not run
+
+Not the kill switch — `input_boolean.c4_self_heal` was `on` throughout. Both
+automations fired exactly when designed and ended in `failed_conditions`:
+
+| Automation | Fired | Result |
+| --- | --- | --- |
+| `c4_reload_after_boot` | 16:24:20 on 12-01 (and on every boot since) | `failed_conditions` |
+| `c4_auto_repoint` | 04:54:49 on 12-02, the 30-minute mark | `failed_conditions` |
+
+The condition both share is `integration_entities('control4') | count > 0`.
+In this HA version `integration_entities()` matches a **config entry title**
+first (ours is `control4_core3_000FFF9F3B44`, not `control4`) and otherwise
+falls back to the entities currently **loaded** — which is zero while the
+entry is in `setup_error` / `setup_retry`. So the "rebuilt Green" guard
+disables the self-heal in exactly the fault it exists for, and the 80 %
+house-wide tests in the same automations have the same hole. It passed on
+2026-09-03 only because the house was healthy that day. Checked live:
+`{{ integration_entities('control4') | count }}` → `0` while down, `178`
+once loaded. **Not fixed in this session**; see follow-ups. The CoolMaster
+set (`cm_auto_repoint`, `cm_after_boot`) uses the same template and has the
+same hole.
+
+### Collateral (not Control4, not touched)
+
+| Integration | Before | After the restarts |
+| --- | --- | --- |
+| Eight Sleep | entry `setup_error`, 54/55 entities unavailable | **loaded**, 2/55 unavailable |
+| Media players | 26/63 unavailable | 16/63 unavailable — the Alexa players (Kitchen, Lounge, Master Bedroom, Master Bathroom, Terrace, Den, balcony) came back; still down: both VSSL A3x amps, Balcony/MBR balcony/BBQ Cast targets, the 65" and both bedroom QLEDs (powered off), Den TV, Gym, the two Lemonade/TLV/J-Lem players |
+| Roborock | entry loaded, `vacuum.floor_6` unavailable | unchanged — the robot itself is off the network |
+| CoolMaster | fine | fine, 0/31 climate unavailable |
+
+Nothing was reloaded or re-added. The "Login attempt failed from 10.0.0.11"
+notification at 06:15 was this session's own Mac after a clipboard slip
+during the token hand-over; harmless.
+
+### Operational notes for the next time
+
+- `tools/c4_recover.py recover` **no longer repairs this house**: its repoint
+  path (file rewrite + restart) is clobbered, and it crashes on the restart
+  call before verifying. Until it is rewritten, the repair is
+  `c4_recover.py diagnose`, then `c4_repoint.run` (Developer tools →
+  Actions, or `POST /api/services/c4_repoint/run?return_response`), then §4.
+- The admin token was handed over via the clipboard and read into the
+  environment with `pbpaste` for each command — never on a visible command
+  line, never in a file, never in the transcript. Revoke it anyway.
+- Cloud-auth count this morning: four boots plus one reload, all ≥ 8 minutes
+  apart. No rate-limiting seen.
+
+### Follow-ups
+
+- [ ] **Rewrite the self-heal conditions** in `ha/c4_recovery.yaml` so they
+  work while the entry is *not* loaded: count from the entity registry (or
+  `integration_entities('control4_core3_000FFF9F3B44')`, the title form,
+  which goes through the registry) instead of the loaded-entities fallback;
+  make `c4_auto_repoint` call `c4_repoint.run` instead of
+  `shell_command.c4_repoint` + restart; same for the CoolMaster set. Tests in
+  `tools/test_c4_recover.py` must assert the property against a *not-loaded*
+  entry — the existing ones all passed with the hole in place.
+- [ ] **Rewrite `tools/c4_recover.py`** to repoint via `c4_repoint.run` (no
+  restart), and to survive the connection drop on `homeassistant.restart` if
+  a restart is ever still needed. Record this entry's lesson in its docstring.
+- [ ] **DHCP reservations at the router — again.** The one reservation that
+  was made (Core 3 → `.38`) did not survive this outage; find out whether it
+  was lost, overridden, or never applied. Fifth time asking; the fix that
+  ends this is still `OUTAGE_RECOVERY_RUNBOOK.md` §9.
+- [ ] **Revoke the admin long-lived token** created for this repair
+  (Profile → Security → Long-lived access tokens).
+- [x] Owner confirmed a bulb moved (study desk light, 07:31).
+- [ ] Look at `vacuum.floor_6` and the two VSSL amps, which did not come back on
+  their own.

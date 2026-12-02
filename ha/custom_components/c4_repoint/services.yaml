@@ -1,0 +1,12 @@
+run:
+  name: Repoint to the ARP-observed address
+  description: >-
+    Update the Control4 (or CoolMaster) config entry's host, in memory, to the
+    address its ARP sensor reports, then reload the entry. Takes no address.
+  fields:
+    target:
+      name: Target
+      description: Which box. Defaults to control4.
+      selector:
+        select:
+          options: ["control4", "coolmaster"]

@@ -2706,8 +2706,11 @@ Follow-up PR, same day, repo only (nothing on the Green changed yet).
   `{{ integration_entities('control4_core3_000FFF9F3B44') | count }}` reads
   178. **Do not rename the Control4 config entry in the UI** from now on —
   the count depends on its title.
-- Unplanned confirmation: Home Assistant restarted at 07:53 house time
-  (not by this session), and the Control4 entry came back `loaded` on
+- Unplanned confirmation: Home Assistant restarted at 07:53 house time —
+  a core update, 2026.9.0 → 2026.11.3 (Supervisor auto-update is on) — and
+  the Control4 entry came back `loaded` on
   `10.0.0.34` with no repoint — the in-memory update had been persisted by
   HA's own save, as designed. That boot also loaded the refreshed
-  `c4_repoint` (ARP sensor forced before reading).
+  `c4_repoint` (ARP sensor forced before reading). Everything verified after
+  08:23 — the installed self-heal, the title-form count of 178, the
+  `c4_repoint.run` service — was therefore checked on 2026.11.3.

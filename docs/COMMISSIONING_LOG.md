@@ -2714,3 +2714,87 @@ Follow-up PR, same day, repo only (nothing on the Green changed yet).
   `c4_repoint` (ARP sensor forced before reading). Everything verified after
   08:23 — the installed self-heal, the title-form count of 178, the
   `c4_repoint.run` service — was therefore checked on 2026.11.3.
+
+## 2026-12-04 — The lift TV stopped switching off: the follower forgot its TV during the outage boots
+
+**Symptom (owner, 2026-12-04):** since the 2026-12-01 power outage the bedroom
+button that stows the TV lift no longer switches the TV off with it. The lift
+moves, and the TV still comes on when the lift lowers.
+
+### Where the rule lives, and what the logbook said
+
+The TV↔lift coupling is the app's TV follower (`web/src/lib/liftwatch.ts`,
+2026-08-29 … 2026-09-04 above), not Control4 or an HA automation. HA's logbook,
+with trigger context, for four stows:
+
+| Stow (UTC) | What followed |
+|---|---|
+| 2026-11-29 21:37:18 | `media_player.turn_off` on `media_player.master_bedroom_master_bedroom_lift_tv` from the app's HA user, +10 s; TV `off` |
+| 2026-11-30 20:02:03 | same, +25 s |
+| 2026-12-02 20:51:21 | app user started the sleep noise (+17 s) — **no turn_off on the Samsung entity**; TV read `off` +32 s with no HA context |
+| 2026-12-03 20:16:09 | same: noise +26 s, **no turn_off**; TV `off` +49 s, no context (a remote, most likely) |
+
+So the follower was alive, saw the stow, and sent its off somewhere that left
+no trace: the Cast receiver `media_player.55_qled`, already `off`, whose
+"off" only quits a cast (the 2026-09-04 lesson). Nothing else moved: the
+Samsung entry for the lift set is `loaded` at `10.0.0.39` (its ARP entry and
+its own REST API agree, `PowerState: standby`), the relay
+`light.knx_switch_mbr_tv_lift` is fine, and the lift-down side works because
+it goes through the Cast receiver.
+
+### Root cause
+
+`tickLiftwatch` forgot the remembered Samsung entity (`tvPower`) the first
+time `GET /api/states/<entity>` answered 404 — written for "the integration
+was removed". While Home Assistant boots, its API is up before most
+integrations have loaded and answers exactly that for every not-yet-loaded
+entity; the follower ticks every 30 s and the boots of 2026-12-01/02 (the
+outage, the recovery restarts, the core update to 2026.11.3, the OS reboot)
+each lasted minutes. Once forgotten, rediscovery by name found **two**
+Samsung sets matching the bedroom pattern — "Master Bedroom Lift TV" and the
+gym's `55" QLED 1`, in HA since 2026-09-27 — and, by design, refused to
+guess; the Automations card has been asking "which one is on the lift?" since,
+and the off went to the Cast receiver meanwhile. The state file on Railway's
+volume could not be read from the LAN, so this last step is inferred from the
+code and HA's data; the card is the visible confirmation.
+
+### Fix (this PR, `web/`)
+
+- A 404 for the remembered entity starts a clock (`tvPowerMissingSince`);
+  the entity is forgotten only after `TV_POWER_FORGET_MS` (15 min) of
+  continuous "not found". A state coming back clears the clock; a failed
+  read (HA unreachable) changes nothing. Pure function `tvPowerAfterRead`.
+- When it is forgotten, the id is kept as `tvPowerLast`; rediscovery
+  re-adopts it the moment it is among the candidates (`reason:
+  "readopted"` in the `lift_tv_power_found` audit).
+- Among several candidates with nothing remembered, exactly one named for
+  the lift (`\blift\b` — the owner's own "Master Bedroom Lift TV") is taken
+  (`reason: "named_lift"`). Two lift-named sets, or none, still means the
+  owner picks. `resolveTvPowerCandidate` holds the order: unique →
+  readopted → named_lift → ask.
+- An entity coming back after an absence gets a fresh off budget: a stow
+  during the absence spent its one attempt on an entity HA did not have,
+  and without the reset a TV reading "on" inside the ceiling would wait for
+  the next lift cycle (Codex review on the PR).
+- The Automations pause/resume carries `tvPowerLast` through like `tvPower`.
+- Tests: 9 new in `liftwatch.test.ts` (clock, grace, re-adoption, the
+  lift-name tie-break, the whole incident through the tick, and a pre-change
+  state file with no `tvPowerLast`, a stow during a 404 window); the old "forgotten on first 404" test
+  now expects the hold. 667 tests, `tsc --noEmit` clean.
+
+### What happens on deploy
+
+Railway redeploys `main`. The live state file has no `tvPower` and no
+`tvPowerLast` (the field is new) and two remembered candidates, so the first
+scan window after the deploy (≤ 5 min) adopts "Master Bedroom Lift TV" by its
+name, audits `lift_tv_power_found` with `reason: named_lift`, and the next
+stow sends `turn_off` to the Samsung entity again. No pick on the card and no
+Railway variable needed; `LIFTWATCH_TV_ENTITY` still pins one if ever wanted.
+
+### Follow-ups
+
+- [ ] Owner: watch one stow after the deploy — the TV should go dark within
+  about 30 s, and Activity should show `lift_tv_off` via
+  `media_player.master_bedroom_master_bedroom_lift_tv`.
+- [ ] The Cast receiver is still the ON path and the fallback off; nothing
+  changed there.

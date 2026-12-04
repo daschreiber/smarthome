@@ -42,6 +42,20 @@ import { TV_LIFT_ENTITY, liftSleepState } from "./sleepwatch";
  *   and offers a choice on the Automations card if several match — the
  *   house has two 55" QLEDs. LIFTWATCH_TV_ENTITY pins one explicitly;
  *   LIFTWATCH_OFF_ENTITY redirects only the off.
+ * - The remembered entity SURVIVES a Home Assistant restart (2026-12-04).
+ *   While HA boots its API answers "no such entity" for every entity whose
+ *   integration has not loaded yet; the follower used to read that as
+ *   "the integration was removed" and forgot the TV on the spot. After the
+ *   2026-12-01 outage (and the recovery restarts that followed) it did
+ *   exactly that, rediscovery found two TVs named like the bedroom set
+ *   (the gym's 55" QLED matches too since 2026-09-27), refused to guess,
+ *   and every off went to the Cast receiver — the lift stowed with the
+ *   TV still on. Now a "not found" must persist for TV_POWER_FORGET_MS
+ *   before the entity is forgotten (a boot is minutes; a removal is for
+ *   good), the forgotten id is kept as tvPowerLast and re-adopted the
+ *   moment it is among the candidates again, and among several candidates
+ *   the one the owner named for the lift ("Master Bedroom Lift TV") is
+ *   taken without a pick — a label, not a guess.
  *
  * Deliberate semantics, same philosophy as the rest of the house:
  * - The ON side is an EDGE, never a level: the TV comes on exactly once
@@ -127,8 +141,39 @@ export function discoverTvPowerCandidates(states: HaState[]): TvCandidate[] {
 
 /** The one unambiguous match, or null (none, or more than one). */
 export function discoverTvPowerEntity(states: HaState[]): string | null {
-  const hits = discoverTvPowerCandidates(states);
-  return hits.length === 1 ? hits[0].entityId : null;
+  return resolveTvPowerCandidate(discoverTvPowerCandidates(states)).entityId;
+}
+
+/** Why a candidate was adopted — audited, so the Activity log says
+ *  whether the follower found one TV, took back the one it knew, or
+ *  trusted the owner's own name for the lift set. */
+export type TvPowerAdoption = "unique" | "readopted" | "named_lift";
+
+/** The owner's own label for the lift set ("Master Bedroom Lift TV",
+ *  typed at HA's "Name and assign", 2026-09-04). The gym's and the other
+ *  55" QLEDs carry no such word. */
+const LIFT_NAME = /\blift\b/i;
+
+/**
+ * Which candidate is the bedroom TV, when the scan found several:
+ *  1. one candidate → it;
+ *  2. the entity the follower knew before it was forgotten (`last`), if
+ *     it is among them — HA merely restarted;
+ *  3. exactly one candidate named for the lift — the owner's label;
+ *  4. otherwise nobody: the Automations card asks.
+ * Never a guess between look-alike names: the wrong pick would switch off
+ * a TV in another room.
+ */
+export function resolveTvPowerCandidate(
+  candidates: TvCandidate[],
+  last?: string,
+): { entityId: string | null; reason: TvPowerAdoption | null } {
+  if (candidates.length === 1) return { entityId: candidates[0].entityId, reason: "unique" };
+  if (candidates.length === 0) return { entityId: null, reason: null };
+  if (last && candidates.some((c) => c.entityId === last)) return { entityId: last, reason: "readopted" };
+  const lifts = candidates.filter((c) => LIFT_NAME.test(c.name));
+  if (lifts.length === 1) return { entityId: lifts[0].entityId, reason: "named_lift" };
+  return { entityId: null, reason: null };
 }
 
 /** The owner's pick among several candidates (Automations card). Only a
@@ -159,26 +204,67 @@ async function maybeDiscoverTvPower(nowMs: number): Promise<void> {
   }
   if (!Array.isArray(states)) return;
   const candidates = discoverTvPowerCandidates(states as HaState[]);
-  const found = candidates.length === 1 ? candidates[0].entityId : null;
   // Re-read after the await (a toggle may have rewritten the file).
   const fresh = loadLiftwatch();
+  const { entityId: found, reason } = resolveTvPowerCandidate(candidates, fresh.tvPowerLast);
   saveLiftwatch({
     ...fresh,
     tvPowerScanMs: nowMs,
     tvPowerCandidates: candidates,
     ...(found ? { tvPower: found } : {}),
   });
-  if (candidates.length > 1 && JSON.stringify(fresh.tvPowerCandidates) !== JSON.stringify(candidates)) {
+  if (!found && candidates.length > 1 && JSON.stringify(fresh.tvPowerCandidates) !== JSON.stringify(candidates)) {
     console.log(`[liftwatch] ${candidates.length} TVs match — the owner picks on the Automations card:`, candidates);
   }
   if (found) {
     audit({
       ts: new Date().toISOString(), user: "liftwatch", deviceId: "automations",
-      entityId: "liftwatch", command: "lift_tv_power_found", args: { entity: found },
+      entityId: "liftwatch", command: "lift_tv_power_found", args: { entity: found, reason, candidates: candidates.length },
       ok: true, durationMs: 0,
     });
-    console.log(`[liftwatch] found the TV's own entity: ${found} — off and power truth move to it`);
+    console.log(`[liftwatch] found the TV's own entity: ${found} (${reason}) — off and power truth move to it`);
   }
+}
+
+/** How long HA must keep answering "no such entity" for the remembered TV
+ *  before the follower concludes the integration is gone. A Home Assistant
+ *  boot answers that for every not-yet-loaded entity and takes minutes
+ *  (the 2026-12-02 core update: about two; a Control4 timeout can add
+ *  more); an integration someone removed stays removed. */
+export const TV_POWER_FORGET_MS = 15 * 60_000;
+
+/**
+ * Pure: the state after one read of the remembered TV entity. `present` is
+ * true when HA returned a state, false when it answered "no such entity"
+ * (404), null when the read failed (HA unreachable — says nothing about
+ * the entity). An env-pinned entity is the operator's call and never
+ * touched here; callers skip this when LIFTWATCH_TV_ENTITY is set.
+ *
+ * An entity coming back after an absence also gets a fresh off budget: a
+ * stow during the absence spent its one attempt on an entity HA did not
+ * have (the call failed, the TV never heard it), and without the reset
+ * the enforcement would leave a TV reading "on" inside the ceiling until
+ * the next lift cycle (Codex review, 2026-12-04).
+ */
+export function tvPowerAfterRead(
+  st: LiftwatchState,
+  present: boolean | null,
+  nowMs: number = Date.now(),
+): LiftwatchState {
+  if (!st.tvPower || present === null) return st;
+  if (present) {
+    if (st.tvPowerMissingSince === undefined) return st;
+    const { tvPowerMissingSince: _seen, ...rest } = st;
+    void _seen;
+    return { ...rest, offAttempts: 0 };
+  }
+  const since = st.tvPowerMissingSince ?? nowMs;
+  if (nowMs - since < TV_POWER_FORGET_MS) return { ...st, tvPowerMissingSince: since };
+  // Gone for good (as far as the follower can tell): fall back to the Cast
+  // receiver, keep the id so a reappearance is taken back without a pick.
+  const { tvPower, tvPowerMissingSince: _gone, ...rest } = st;
+  void _gone;
+  return { ...rest, tvPowerLast: tvPower };
 }
 
 /** Whose state answers "does the panel read on?": the Samsung entity when
@@ -225,6 +311,12 @@ export interface LiftwatchState {
   tvPowerScanMs?: number;
   /** What the last scan saw; more than one = the owner picks. */
   tvPowerCandidates?: TvCandidate[];
+  /** Since when (ms epoch) HA has answered "no such entity" for tvPower;
+   *  absent while it answers. Forgotten only past TV_POWER_FORGET_MS. */
+  tvPowerMissingSince?: number;
+  /** The entity last known as the TV, kept when it was forgotten so a
+   *  reappearance is re-adopted without a pick. */
+  tvPowerLast?: string;
 }
 
 const DEFAULT_STATE: LiftwatchState = { enabled: true, lastDown: null };
@@ -423,17 +515,20 @@ export async function tickLiftwatch(): Promise<void> {
   // already stopped (Codex review, 2026-08-29).
   let st = loadLiftwatch();
   if (!st.enabled) return;
-  // A discovered entity that HA no longer has (integration removed) is
-  // forgotten, so discovery runs again and the Cast receiver is the
-  // fallback meanwhile. An env-named entity is the operator's call.
-  if (
-    !process.env.LIFTWATCH_TV_ENTITY && st.tvPower &&
-    tvRes.status === "fulfilled" && tvRes.value === null
-  ) {
-    const { tvPower: _gone, ...rest } = st;
-    void _gone;
-    st = rest;
-    saveLiftwatch(st);
+  // A discovered entity that HA has not had for TV_POWER_FORGET_MS
+  // (integration removed) is forgotten, so discovery runs again and the
+  // Cast receiver is the fallback meanwhile; a shorter absence is HA
+  // booting and holds. An env-named entity is the operator's call.
+  if (!process.env.LIFTWATCH_TV_ENTITY && st.tvPower) {
+    const present = tvRes.status === "fulfilled" ? tvRes.value !== null : null;
+    const after = tvPowerAfterRead(st, present);
+    if (after !== st) {
+      if (!after.tvPower) {
+        console.log(`[liftwatch] HA has not had ${st.tvPower} for ${TV_POWER_FORGET_MS / 60_000} min — forgotten; the Cast receiver is the fallback until it is found again`);
+      }
+      st = after;
+      saveLiftwatch(st);
+    }
   }
   const { action, next } = evaluateTvFollow(down, tvOn, st);
   // Persist the baseline AND the spent attempt BEFORE acting: a crash

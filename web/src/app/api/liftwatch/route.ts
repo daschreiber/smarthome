@@ -50,11 +50,13 @@ export async function POST(req: NextRequest) {
   // Re-enabling starts with a fresh baseline: the next readable relay state
   // is recorded without acting, so flipping the rule on with the lift down
   // doesn't command anything until the lift next moves.
-  // The discovered TV entity survives a toggle — it is a fact about HA,
-  // not part of the episode.
+  // The discovered TV entity (and the one last known, kept for
+  // re-adoption) survives a toggle — it is a fact about HA, not part of
+  // the episode.
   saveLiftwatch({
     enabled: body.enabled, lastDown: null,
     ...(st.tvPower ? { tvPower: st.tvPower } : {}),
+    ...(st.tvPowerLast ? { tvPowerLast: st.tvPowerLast } : {}),
     ...(st.tvPowerCandidates ? { tvPowerCandidates: st.tvPowerCandidates } : {}),
   });
   audit({

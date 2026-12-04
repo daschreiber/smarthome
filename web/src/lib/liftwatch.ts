@@ -239,6 +239,12 @@ export const TV_POWER_FORGET_MS = 15 * 60_000;
  * (404), null when the read failed (HA unreachable — says nothing about
  * the entity). An env-pinned entity is the operator's call and never
  * touched here; callers skip this when LIFTWATCH_TV_ENTITY is set.
+ *
+ * An entity coming back after an absence also gets a fresh off budget: a
+ * stow during the absence spent its one attempt on an entity HA did not
+ * have (the call failed, the TV never heard it), and without the reset
+ * the enforcement would leave a TV reading "on" inside the ceiling until
+ * the next lift cycle (Codex review, 2026-12-04).
  */
 export function tvPowerAfterRead(
   st: LiftwatchState,
@@ -250,7 +256,7 @@ export function tvPowerAfterRead(
     if (st.tvPowerMissingSince === undefined) return st;
     const { tvPowerMissingSince: _seen, ...rest } = st;
     void _seen;
-    return rest;
+    return { ...rest, offAttempts: 0 };
   }
   const since = st.tvPowerMissingSince ?? nowMs;
   if (nowMs - since < TV_POWER_FORGET_MS) return { ...st, tvPowerMissingSince: since };

@@ -2772,11 +2772,15 @@ code and HA's data; the card is the visible confirmation.
   (`reason: "named_lift"`). Two lift-named sets, or none, still means the
   owner picks. `resolveTvPowerCandidate` holds the order: unique →
   readopted → named_lift → ask.
+- An entity coming back after an absence gets a fresh off budget: a stow
+  during the absence spent its one attempt on an entity HA did not have,
+  and without the reset a TV reading "on" inside the ceiling would wait for
+  the next lift cycle (Codex review on the PR).
 - The Automations pause/resume carries `tvPowerLast` through like `tvPower`.
-- Tests: 8 new in `liftwatch.test.ts` (clock, grace, re-adoption, the
+- Tests: 9 new in `liftwatch.test.ts` (clock, grace, re-adoption, the
   lift-name tie-break, the whole incident through the tick, and a pre-change
-  state file with no `tvPowerLast`); the old "forgotten on first 404" test
-  now expects the hold. 666 tests, `tsc --noEmit` clean.
+  state file with no `tvPowerLast`, a stow during a 404 window); the old "forgotten on first 404" test
+  now expects the hold. 667 tests, `tsc --noEmit` clean.
 
 ### What happens on deploy
 

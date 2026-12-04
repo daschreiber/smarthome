@@ -542,11 +542,44 @@ describe("the remembered TV survives a Home Assistant restart (2026-12-04)", () 
     expect(tvPowerAfterRead(after, false, NOW + 60_000).tvPowerMissingSince).toBe(NOW);
   });
 
-  it("the entity coming back clears the clock; a failed read (HA unreachable) changes nothing", () => {
+  it("the entity coming back clears the clock and the off budget; a failed read (HA unreachable) changes nothing", () => {
     const missing = tvPowerAfterRead(KNOWN, false, NOW);
-    expect(tvPowerAfterRead(missing, true, NOW + 30_000)).toEqual(KNOWN);
+    expect(tvPowerAfterRead(missing, true, NOW + 30_000)).toEqual({ ...KNOWN, offAttempts: 0 });
     expect(tvPowerAfterRead(missing, null, NOW + 30_000)).toBe(missing);
     expect(tvPowerAfterRead(KNOWN, true, NOW)).toBe(KNOWN);
+    // A stow during the absence spent its attempt on an entity HA did not
+    // have; the TV never heard it, so the budget is given back.
+    const spent = { ...missing, offAttempts: 1, offVia: "media_player.lift_tv" };
+    expect(tvPowerAfterRead(spent, true, NOW + 30_000).offAttempts).toBe(0);
+  });
+
+  it("a stow while HA still answers 404 does not strand the TV: once the entity is back and reads on, the off is sent (Codex, 2026-12-04)", async () => {
+    vi.mocked(getState).mockReset();
+    vi.mocked(getStates).mockReset();
+    vi.mocked(executeOnDevice).mockReset();
+    saveLiftwatch({ enabled: true, lastDown: true, offAttempts: 0, tvPower: "media_player.lift_tv" });
+    // HA booting: the lift relay reads (stowed), the Samsung entity is 404.
+    vi.mocked(getState).mockImplementation(async (id: string) =>
+      (id === TV_LIFT_ENTITY ? { state: "off" } : null) as never,
+    );
+    vi.mocked(executeOnDevice).mockRejectedValueOnce(new Error("service media_player.turn_off failed: HTTP 400"));
+    await tickLiftwatch();
+    expect(loadLiftwatch()).toMatchObject({ tvPower: "media_player.lift_tv", offAttempts: 1, offVia: "media_player.lift_tv" });
+    // Minutes later the entity is back and the TV, up in the ceiling, reads on.
+    vi.mocked(executeOnDevice).mockClear();
+    vi.mocked(executeOnDevice).mockResolvedValue(undefined as never);
+    vi.mocked(getState).mockImplementation(async (id: string) =>
+      ({ state: id === TV_LIFT_ENTITY ? "off" : "on" }) as never,
+    );
+    await tickLiftwatch();
+    expect(executeOnDevice).toHaveBeenCalledWith(
+      expect.objectContaining({ entityId: "media_player.lift_tv" }), { command: "turn_off" },
+    );
+    expect(loadLiftwatch().tvPowerMissingSince).toBeUndefined();
+    // And that was the budget: a TV still reading on gets no second blind toggle.
+    vi.mocked(executeOnDevice).mockClear();
+    await tickLiftwatch();
+    expect(executeOnDevice).not.toHaveBeenCalled();
   });
 
   it("past the grace the entity is forgotten and kept as tvPowerLast", () => {

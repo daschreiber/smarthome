@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BREAKER_COOLDOWN_MS, BREAKER_EDGES, BREAKER_WINDOW_MS, C4_ROOM_ENTITY, MAX_OFF_ATTEMPTS,
   TV_ENTITY, evaluateTvFollow, liftDownFromState, loadLiftwatch, offAttemptsAllowed, offDevice,
-  TV_POWER_SCAN_MS, discoverTvPowerCandidates, discoverTvPowerEntity, pickTvPower, saveLiftwatch,
-  tickLiftwatch, tvDevice, tvOnFromState, tvPowerDevice, tvTruthEntity, type LiftwatchState,
+  TV_POWER_SCAN_MS, TV_POWER_FORGET_MS, discoverTvPowerCandidates, discoverTvPowerEntity, pickTvPower,
+  resolveTvPowerCandidate, saveLiftwatch, tickLiftwatch, tvDevice, tvOnFromState, tvPowerAfterRead,
+  tvPowerDevice, tvTruthEntity, type LiftwatchState,
   WALL_TV_ENTITY, wallTvDevice, wallTvOffOnLower,
 } from "../liftwatch";
 import { TV_LIFT_ENTITY } from "../sleepwatch";
@@ -506,7 +507,7 @@ describe("discovering the TV's own entity", () => {
     expect(loadLiftwatch().tvPower).toBeUndefined();
   });
 
-  it("a discovered entity HA no longer has is forgotten (fallback to the Cast receiver)", async () => {
+  it("a discovered entity HA no longer has is forgotten (fallback to the Cast receiver) — but only after TV_POWER_FORGET_MS", async () => {
     vi.mocked(getState).mockReset();
     vi.mocked(getStates).mockReset();
     vi.mocked(executeOnDevice).mockReset();
@@ -514,9 +515,143 @@ describe("discovering the TV's own entity", () => {
     vi.mocked(getState).mockImplementation(async (id: string) =>
       (id === TV_LIFT_ENTITY ? { state: "off" } : null) as never,
     );
+    // First "not found": HA is booting for all the follower knows — held.
+    await tickLiftwatch();
+    expect(loadLiftwatch().tvPower).toBe("media_player.samsung_55_qled");
+    expect(loadLiftwatch().tvPowerMissingSince).toEqual(expect.any(Number));
+    expect(tvTruthEntity()).toBe("media_player.samsung_55_qled");
+    // Still not found a quarter of an hour later: gone for good.
+    saveLiftwatch({ ...loadLiftwatch(), tvPowerMissingSince: Date.now() - TV_POWER_FORGET_MS - 1 });
     await tickLiftwatch();
     expect(loadLiftwatch().tvPower).toBeUndefined();
+    expect(loadLiftwatch().tvPowerLast).toBe("media_player.samsung_55_qled");
     expect(tvTruthEntity()).toBe(TV_ENTITY);
+  });
+});
+
+describe("the remembered TV survives a Home Assistant restart (2026-12-04)", () => {
+  const SAMSUNG = 1 + 8 + 16 + 32 + 256 + 512 + 2048 + 16384;
+  const CAST = 152461;
+  const KNOWN: LiftwatchState = { enabled: true, lastDown: false, tvPower: "media_player.lift_tv" };
+
+  it("a boot-time 404 starts the clock, never forgets", () => {
+    const after = tvPowerAfterRead(KNOWN, false, NOW);
+    expect(after.tvPower).toBe("media_player.lift_tv");
+    expect(after.tvPowerMissingSince).toBe(NOW);
+    // The clock keeps its first reading on later ticks.
+    expect(tvPowerAfterRead(after, false, NOW + 60_000).tvPowerMissingSince).toBe(NOW);
+  });
+
+  it("the entity coming back clears the clock; a failed read (HA unreachable) changes nothing", () => {
+    const missing = tvPowerAfterRead(KNOWN, false, NOW);
+    expect(tvPowerAfterRead(missing, true, NOW + 30_000)).toEqual(KNOWN);
+    expect(tvPowerAfterRead(missing, null, NOW + 30_000)).toBe(missing);
+    expect(tvPowerAfterRead(KNOWN, true, NOW)).toBe(KNOWN);
+  });
+
+  it("past the grace the entity is forgotten and kept as tvPowerLast", () => {
+    const missing = tvPowerAfterRead(KNOWN, false, NOW);
+    const held = tvPowerAfterRead(missing, false, NOW + TV_POWER_FORGET_MS - 1);
+    expect(held.tvPower).toBe("media_player.lift_tv");
+    const gone = tvPowerAfterRead(missing, false, NOW + TV_POWER_FORGET_MS);
+    expect(gone.tvPower).toBeUndefined();
+    expect(gone.tvPowerMissingSince).toBeUndefined();
+    expect(gone.tvPowerLast).toBe("media_player.lift_tv");
+  });
+
+  it("nothing remembered: nothing to do", () => {
+    const none: LiftwatchState = { enabled: true, lastDown: false };
+    expect(tvPowerAfterRead(none, false, NOW)).toBe(none);
+  });
+
+  it("rediscovery with several look-alikes takes back the entity it knew — no pick", () => {
+    const candidates = [
+      { entityId: "media_player.gym_55_qled_1", name: '55" QLED 1' },
+      { entityId: "media_player.lift_tv", name: "Master Bedroom Lift TV" },
+    ];
+    expect(resolveTvPowerCandidate(candidates, "media_player.lift_tv"))
+      .toEqual({ entityId: "media_player.lift_tv", reason: "readopted" });
+    // A remembered id that is not among the candidates carries no weight.
+    expect(resolveTvPowerCandidate(candidates, "media_player.something_else").reason).toBe("named_lift");
+  });
+
+  it("with nothing remembered, the one candidate named for the lift is the owner's label, not a guess", () => {
+    const candidates = [
+      { entityId: "media_player.gym_55_qled_1", name: '55" QLED 1' },
+      { entityId: "media_player.lift_tv", name: "Master Bedroom Lift TV" },
+    ];
+    expect(resolveTvPowerCandidate(candidates)).toEqual({ entityId: "media_player.lift_tv", reason: "named_lift" });
+    // Two lift-named sets, or none: still the owner's call.
+    expect(resolveTvPowerCandidate([
+      { entityId: "media_player.a", name: "Lift TV A" }, { entityId: "media_player.b", name: "Lift TV B" },
+    ]).entityId).toBeNull();
+    expect(resolveTvPowerCandidate([
+      { entityId: "media_player.a", name: '55" QLED' }, { entityId: "media_player.b", name: '55" QLED 1' },
+    ]).entityId).toBeNull();
+    expect(resolveTvPowerCandidate([])).toEqual({ entityId: null, reason: null });
+    expect(resolveTvPowerCandidate([{ entityId: "media_player.only", name: '55" QLED' }]))
+      .toEqual({ entityId: "media_player.only", reason: "unique" });
+  });
+
+  it("the whole 2026-12 incident, through the tick: forgotten after a long outage, taken back on the next scan, the off reaches the TV again", async () => {
+    vi.mocked(getState).mockReset();
+    vi.mocked(getStates).mockReset();
+    vi.mocked(executeOnDevice).mockReset();
+    // The house as it is: the bedroom set and the gym set both match the name.
+    const house = [
+      ha(TV_ENTITY, '55" QLED', CAST),
+      ha("media_player.gym_55_qled_1", '55" QLED 1', SAMSUNG),
+      ha("media_player.master_bedroom_master_bedroom_lift_tv", "Master Bedroom Lift TV", SAMSUNG),
+    ];
+    vi.mocked(getStates).mockResolvedValue(house);
+    // HA has answered 404 for the TV for longer than the grace: forgotten.
+    saveLiftwatch({
+      enabled: true, lastDown: false, tvPower: "media_player.master_bedroom_master_bedroom_lift_tv",
+      tvPowerMissingSince: Date.now() - TV_POWER_FORGET_MS - 1, tvPowerScanMs: Date.now(),
+    });
+    vi.mocked(getState).mockImplementation(async (id: string) =>
+      (id === TV_LIFT_ENTITY ? { state: "off" } : null) as never,
+    );
+    await tickLiftwatch();
+    expect(loadLiftwatch().tvPower).toBeUndefined();
+    expect(loadLiftwatch().tvPowerLast).toBe("media_player.master_bedroom_master_bedroom_lift_tv");
+    // Next scan window: two candidates, but one is the TV it knew.
+    saveLiftwatch({ ...loadLiftwatch(), tvPowerScanMs: Date.now() - TV_POWER_SCAN_MS - 1 });
+    vi.mocked(getState).mockImplementation(async (id: string) =>
+      ({ state: id === TV_LIFT_ENTITY ? "off" : "on" }) as never,
+    );
+    await tickLiftwatch();
+    expect(loadLiftwatch().tvPower).toBe("media_player.master_bedroom_master_bedroom_lift_tv");
+    expect(tvTruthEntity()).toBe("media_player.master_bedroom_master_bedroom_lift_tv");
+    // The next stow's off goes to the Samsung entity, not the Cast receiver.
+    saveLiftwatch({ ...loadLiftwatch(), lastDown: true, offAttempts: 0 });
+    vi.mocked(executeOnDevice).mockClear();
+    await tickLiftwatch();
+    expect(executeOnDevice).toHaveBeenCalledWith(
+      expect.objectContaining({ entityId: "media_player.master_bedroom_master_bedroom_lift_tv" }),
+      { command: "turn_off" },
+    );
+  });
+
+  it("a state file from before this change (no tvPowerLast) still resolves: the lift-named set is adopted", async () => {
+    vi.mocked(getState).mockReset();
+    vi.mocked(getStates).mockReset();
+    vi.mocked(executeOnDevice).mockReset();
+    vi.mocked(getStates).mockResolvedValue([
+      ha(TV_ENTITY, '55" QLED', CAST),
+      ha("media_player.gym_55_qled_1", '55" QLED 1', SAMSUNG),
+      ha("media_player.master_bedroom_master_bedroom_lift_tv", "Master Bedroom Lift TV", SAMSUNG),
+    ]);
+    saveLiftwatch({
+      enabled: true, lastDown: false,
+      tvPowerCandidates: [
+        { entityId: "media_player.gym_55_qled_1", name: '55" QLED 1' },
+        { entityId: "media_player.master_bedroom_master_bedroom_lift_tv", name: "Master Bedroom Lift TV" },
+      ],
+    });
+    vi.mocked(getState).mockResolvedValue({ state: "off" } as never);
+    await tickLiftwatch();
+    expect(loadLiftwatch().tvPower).toBe("media_player.master_bedroom_master_bedroom_lift_tv");
   });
 });
 

@@ -197,7 +197,10 @@ it reads on (audited as `lift_wall_tv_off`; never turned back on). GET: `{ enabl
 canToggle }` — `tvPower` is the TV's own (Samsung TV integration)
 entity, discovered or env-named, null until the integration exists;
 `tvCandidates[]` (`{ entityId, name }`) lists the TVs the last scan found
-when more than one matched. POST (canProgram): `{ enabled }` —
+when more than one matched and none could be resolved (the entity last
+known, or the one candidate named for the lift, is adopted without a
+pick; a discovered entity is forgotten only after HA has answered "not
+found" for 15 min, so an HA restart never clears it — 2026-12-04). POST (canProgram): `{ enabled }` —
 re-enabling resets the baseline so it never acts on a stale edge; or
 `{ tvPower }` — the owner's pick, accepted only from `tvCandidates`.
 

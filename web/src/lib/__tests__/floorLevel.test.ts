@@ -169,11 +169,16 @@ describe("the house as mapped (entity_map.json)", () => {
     expect(room("Entrance").levelEntityId).toBe("input_select.kitchen_floor_heating_level");
     expect(room("Master Corridor").levelEntityId).toBe("input_select.walk_in_closet_floor_heating_level");
   });
-  it("the Utility Room (its own panel) and the 5th floor stay plain relays", () => {
-    const plainRooms = heating().filter((d) => !d.levelEntityId);
-    expect(plainRooms.map((d) => d.room)).toContain("Utility Room");
-    expect(plainRooms.filter((d) => d.floor === 6).map((d) => d.room)).toEqual(["Utility Room"]);
-    expect(heating().filter((d) => d.floor === 5).every((d) => !d.levelEntityId)).toBe(true);
+  it("the Utility Room (its own panel) is the only plain relay left", () => {
+    expect(heating().filter((d) => !d.levelEntityId).map((d) => d.room)).toEqual(["Utility Room"]);
+  });
+  it("each 5th-floor relay has its own selector", () => {
+    const fifth = heating().filter((d) => d.floor === 5);
+    expect(fifth).toHaveLength(9);
+    for (const d of fifth) expect(d.capabilities, d.room).toContain("heat_level");
+    expect(new Set(fifth.map((d) => d.levelEntityId)).size).toBe(9);
+    expect(room("Guest Bathroom").levelEntityId).toBe("input_select.guest_bathroom_floor_heating_level");
+    expect(room("Daniel's Study").levelEntityId).toBe("input_select.daniel_s_study_floor_heating_level");
   });
   it("a relay never carries two different selectors, and a selector never serves two relays", () => {
     const byRelay = new Map<string, Set<string | undefined>>();

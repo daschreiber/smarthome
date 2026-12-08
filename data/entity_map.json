@@ -77,7 +77,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.daniel_s_study_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_daniel_study_strip_1",
@@ -192,7 +193,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.daniella_s_study_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_daniella_study_spots",
@@ -294,7 +296,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.den_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_den_center_spots",
@@ -415,7 +418,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.downstairs_toilet_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_restroom_spots",
@@ -582,7 +586,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.guest_bathroom_floor_heating_level"
  },
  {
   "entity_id": "light.knx_switch_guest_bathroom_mirror",
@@ -695,7 +700,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.gym_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_gym_lights",
@@ -945,7 +951,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.large_guest_room_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_large_guest_room_reading_right",
@@ -1552,7 +1559,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.medium_guest_room_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_medium_guest_room_spots",
@@ -1687,7 +1695,8 @@
   "floor": 5,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.sauna_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_sauna_spots",

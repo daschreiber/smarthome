@@ -2958,3 +2958,22 @@ read back verified.
   question for the installer (probe type, compatible input module).
 - [ ] The A/C and the floor heating can run against each other (the bedroom
   A/C cooled overnight on 7-8 December with TH1 on). The owner accepts this.
+
+## 2026-12-08 (evening) — Underfloor heating by level: the 5th floor too
+
+The owner asked for the same Off / Low / Medium / High control on floor 5.
+
+- Home Assistant: nine more selectors, `input_select.<zone>_floor_heating_level`
+  for `daniel_s_study`, `daniella_s_study`, `den`, `downstairs_toilet`,
+  `guest_bathroom` (the "Guest Bathroom+Small Guest room" relay), `gym`,
+  `large_guest_room`, `medium_guest_room` and `sauna` (the sauna room's floor,
+  not the heater). `automation.floor_heating_levels` now cycles 13 zones;
+  the 5th-floor offsets are 10, 50, 15, 35, 55, 5, 25, 45 and 52 minutes.
+- Daniel's Study was set to High, because its relay had been on since
+  6 December; the other eight start at Off.
+- App: `level_entity` on the nine 5th-floor `floor_heating` rows. Only the
+  Utility Room (its own panel) is still a plain relay.
+
+Still open: no 5th-floor floor has been tested by feel, and the plan's zones
+do not line up with the relays there (see 2026-12-07), so a room's control
+may heat a different floor than its name says.

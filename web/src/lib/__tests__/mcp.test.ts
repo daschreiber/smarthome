@@ -708,4 +708,17 @@ describe("compactDevice", () => {
     } as unknown as Parameters<typeof compactDevice>[0]);
     expect(out).toEqual({ id: "x", label: "X", room: "Den", floor: 5, kind: "light", category: "light_dimmer", capabilities: ["on_off"], state: "off", available: true });
   });
+
+  it("keeps the level of a level-driven floor and whether it is heating now", () => {
+    const zone = {
+      id: "lounge__underfloor_heating", label: "Underfloor heating", room: "Lounge", floor: 6, group: "Climate",
+      kind: "heating", category: "floor_heating", capabilities: ["on_off", "heat_level"],
+      requiresConfirmation: false, state: "on", available: true, unreachable: false,
+      heatLevel: "medium", heatingNow: false,
+    } as unknown as Parameters<typeof compactDevice>[0];
+    const out = compactDevice(zone);
+    expect(out.heatLevel).toBe("medium");
+    // Resting between bursts is still information: false must survive.
+    expect(out.heatingNow).toBe(false);
+  });
 });

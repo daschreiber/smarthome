@@ -10,6 +10,7 @@ import { bedConfigured, bedSideForDeviceId } from "./eightsleep";
 import { zoneRoomFor } from "./audio";
 import { unverifiedFor } from "./knxLights";
 import { deviceUnreachable, entityUnreachable } from "./reachability";
+import { levelEntityId, levelFromState, levelPowerState } from "./floorLevel";
 
 /**
  * Full visible-device snapshot joined with live HA state — the one truth
@@ -187,6 +188,35 @@ export async function homeSnapshot(role: Role) {
         d.kind === "climate" && unitStates.length
           ? running?.state ?? (unitStates.length === unitReads.length ? "off" : null)
           : null;
+      // A level-driven floor reads from its level selector: "on" is a level
+      // being set, and the relay (`s`) only says whether the mat is drawing
+      // power this minute — `heatingNow` (lib/floorLevel).
+      const selectorId = levelEntityId(d);
+      if (selectorId) {
+        const selector = states.get(selectorId);
+        return {
+          id: d.id,
+          label: d.label,
+          room: d.room,
+          floor: d.floor,
+          group: d.group,
+          kind: d.kind,
+          category: d.category,
+          capabilities: d.capabilities,
+          requiresConfirmation: false,
+          state: selector ? levelPowerState(selector.state) : "unknown",
+          available: !!selector && levelFromState(selector.state) != null,
+          unreachable: deviceUnreachable(d, (id) => states.get(id) ?? null),
+          brightnessPct: null,
+          currentTemperature: null,
+          targetTemperature: null,
+          hvacMode: null,
+          heatLevel: levelFromState(selector?.state),
+          heatingNow: s?.state === "on",
+          lastUpdated: selector?.last_updated ?? null,
+          note: null as string | null,
+        };
+      }
       return {
         id: d.id,
         label: d.label,

@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import NavBar from "../../NavBar";
 import { BlindsIcon, BulbIcon, FlameIcon, SnowIcon } from "../../icons";
-import type { SystemKey } from "@/lib/commandRules";
+import type { HeatLevel, SystemKey } from "@/lib/commandRules";
 import { appKeyHeaders } from "@/lib/appKey";
 import ClimateCard from "../../ClimateCard";
+import FloorLevelCard from "../../FloorLevelCard";
 
 /**
  * System view: one function across the whole house (lighting / climate /
@@ -33,6 +34,10 @@ interface UiDevice {
   hvacMode: string | null;
   fanSpeed?: string | null;
   fanSpeedList?: string[] | null;
+  /** Level-driven floors (lib/floorLevel). */
+  capabilities?: string[];
+  heatLevel?: HeatLevel | null;
+  heatingNow?: boolean;
 }
 
 // Keyed by the server's SystemKey so a new system is a compile error here.
@@ -231,6 +236,11 @@ export default function SystemPage() {
               system === "climate" ? (
                 ds.map((d) => (
                   <ClimateCard key={d.id} d={d} title={d.room} busy={busy} send={deviceCommand} />
+                ))
+              ) : system === "heating" && ds.every((d) => d.capabilities?.includes("heat_level")) ? (
+                // A level-driven floor picks a level, not just on/off.
+                ds.map((d) => (
+                  <FloorLevelCard key={d.id} d={d} title={d.room} busy={busy} send={deviceCommand} />
                 ))
               ) : (
                 // A room whose devices are all unreachable says so and takes

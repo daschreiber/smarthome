@@ -261,6 +261,12 @@ body {
   display: inline-block; background: var(--accent); color: var(--accent-ink);
   padding: 1px 9px 2px; border-radius: 999px; font-weight: 600; margin-top: 2px;
 }
+/* Underfloor heating by level (FloorLevelCard): a four-way segment beside
+   the name. Tighter buttons than On|Off so four fit a phone-width card, and
+   the status line under the name wraps rather than pushing them out. */
+.climate-card.floor-level .climate-main { gap: 10px; }
+.climate-card.floor-level .onoff button { padding: 8px 9px; }
+.climate-card.floor-level .mode.heating { color: var(--danger); font-weight: 600; }
 .climate-set { display: flex; align-items: center; gap: 10px; }
 /* On|Off segments: the filled segment IS the current state; tapping the
    other one switches. Same pattern as the Grid|Plan view toggle. */

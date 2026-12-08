@@ -16,6 +16,7 @@ import {
   updateAutomation, type AutomationSpec,
 } from "./automations";
 import { assertCommandAllowed, temperatureBounds, type Command } from "./commands";
+import { HEAT_LEVELS } from "./commandRules";
 import { applySceneById, executeAction, executeOnDevice, followArtFrames, roomLights } from "./execute";
 import { getState } from "./ha";
 import { homeSnapshot, type HomeDevice } from "./homeSnapshot";
@@ -212,10 +213,11 @@ function commandHint(d: Device): string {
   if (d.capabilities.includes("volume")) hints.push("set_volume (value 0-100)");
   if (d.capabilities.includes("vacuum_control")) hints.push("start_cleaning, pause_cleaning, return_to_dock");
   if (d.capabilities.includes("bed_level")) hints.push("set_bed_level (value -100 coolest … +100 warmest)");
+  if (d.capabilities.includes("heat_level")) hints.push("set_heat_level (value 0 off, 1 low, 2 medium, 3 high)");
   return hints.join("; ");
 }
 
-const INSTRUCTIONS = `You are connected to a private smart home (Control4 + KNX behind Home Assistant, with a few extra devices) through its own app. Read state with get_home_state and act with control_device, set_room_lights and activate_scene. The whole-house modes — Night, Morning, Exit, Welcome (and Main All House) — are scenes: list_scenes returns them as kind "mode" with ids mode_night, mode_morning, mode_exit, mode_welcome and mode_main, and activate_scene (or a {type: "scene"} automation step) takes those ids or their aliases ("night mode", "sleep mode", "day mode", "morning mode", "exit mode", "leaving", "away mode", "welcome mode", "arriving"), so "put the house in night mode" is activate_scene with sceneId "mode_night" — no device search needed. Schedule with create_automation (clock or sunrise/sunset steps, recurring by weekday or one-shot by date) and create_timer (auto-off N minutes after a device turns on). Only ids returned by these tools are valid: never invent a deviceId, sceneId, automation id or room. Values: brightness, shade position and volume are percent 0-100; temperatures are °C (rooms 10-32, sauna 40-100); bed warmth is Eight Sleep's -100…+100 scale, not degrees. "The lights in X" means set_room_lights (or a room action in an automation), which sweeps real lights only (never fans, vents, towel rails or floor heating). Relative dates ("tomorrow", "Saturday") resolve against the houseTime that get_home_state and list_automations report; a one-shot must carry its resolved date. Jewish holidays already follow Shabbat (a Yom Tov runs the Saturday automations, its eve the Friday ones), so never schedule one-shot copies of Shabbat automations for a holiday. The sauna heater is safety-sensitive: command it only when the person explicitly asked, tell them it will start or stop the heater, and pass confirm: true only after they agreed; it cannot be scheduled from here. Door locks, gates and alarms are not available here by policy. Commands answer "sent" the moment Home Assistant accepts them; read get_home_state a few seconds later to see the result. Recurring automations are the house admin's: they can be created only when the connected person is an admin; anyone else may schedule one-offs (every step dated). Auto-off timers are open to everyone. You may edit or delete only the automations and timers you created. Every action is written to the house's audit log under this connection's name.`;
+const INSTRUCTIONS = `You are connected to a private smart home (Control4 + KNX behind Home Assistant, with a few extra devices) through its own app. Read state with get_home_state and act with control_device, set_room_lights and activate_scene. The whole-house modes — Night, Morning, Exit, Welcome (and Main All House) — are scenes: list_scenes returns them as kind "mode" with ids mode_night, mode_morning, mode_exit, mode_welcome and mode_main, and activate_scene (or a {type: "scene"} automation step) takes those ids or their aliases ("night mode", "sleep mode", "day mode", "morning mode", "exit mode", "leaving", "away mode", "welcome mode", "arriving"), so "put the house in night mode" is activate_scene with sceneId "mode_night" — no device search needed. Schedule with create_automation (clock or sunrise/sunset steps, recurring by weekday or one-shot by date) and create_timer (auto-off N minutes after a device turns on). Only ids returned by these tools are valid: never invent a deviceId, sceneId, automation id or room. Values: brightness, shade position and volume are percent 0-100; temperatures are °C (rooms 10-32, sauna 40-100); bed warmth is Eight Sleep's -100…+100 scale, not degrees; an underfloor-heating zone whose capabilities include heat_level takes set_heat_level 0 (off), 1 (low), 2 (medium) or 3 (high), the share of each hour its floor is on. "The lights in X" means set_room_lights (or a room action in an automation), which sweeps real lights only (never fans, vents, towel rails or floor heating). Relative dates ("tomorrow", "Saturday") resolve against the houseTime that get_home_state and list_automations report; a one-shot must carry its resolved date. Jewish holidays already follow Shabbat (a Yom Tov runs the Saturday automations, its eve the Friday ones), so never schedule one-shot copies of Shabbat automations for a holiday. The sauna heater is safety-sensitive: command it only when the person explicitly asked, tell them it will start or stop the heater, and pass confirm: true only after they agreed; it cannot be scheduled from here. Door locks, gates and alarms are not available here by policy. Commands answer "sent" the moment Home Assistant accepts them; read get_home_state a few seconds later to see the result. Recurring automations are the house admin's: they can be created only when the connected person is an admin; anyone else may schedule one-offs (every step dated). Auto-off timers are open to everyone. You may edit or delete only the automations and timers you created. Every action is written to the house's audit log under this connection's name.`;
 
 /** The MCP step shape: the assistant's step with every trigger field
  *  optional (an agent should not have to spell out nulls), actions kept
@@ -308,6 +310,10 @@ export function fromCommand(cmd: Record<string, unknown>): { command: string; va
     case "set_temperature": return { command: name, value: num("temperature") };
     case "set_volume": return { command: name, value: num("volumePct") };
     case "set_bed_level": return { command: name, value: num("level") };
+    case "set_heat_level": {
+      const i = (HEAT_LEVELS as readonly unknown[]).indexOf(cmd.level);
+      return i < 0 ? { unsupported: cmd } : { command: name, value: i };
+    }
     default: return { command: name, value: null };
   }
 }
@@ -500,11 +506,11 @@ export function createHouseMcpServer(caller: McpCaller): McpServer {
     {
       title: "Control a device",
       description:
-        "Send one command to one device by its id (from get_home_state). Commands: turn_on, turn_off, set_brightness, open, close, stop, set_position, set_temperature, set_volume, start_cleaning, pause_cleaning, return_to_dock, set_bed_level. `value` carries the number for the set_* commands (percent, °C, or the bed's -100…+100 scale). A device that `requiresConfirmation` (the sauna heater) is refused until you pass confirm: true, which you may do only after the person explicitly agreed. Answers \"sent\" when Home Assistant accepts the command; check get_home_state afterwards for the result.",
+        "Send one command to one device by its id (from get_home_state). Commands: turn_on, turn_off, set_brightness, open, close, stop, set_position, set_temperature, set_volume, start_cleaning, pause_cleaning, return_to_dock, set_bed_level, set_heat_level. `value` carries the number for the set_* commands (percent, °C, the bed's -100…+100 scale, or an underfloor-heating level 0-3). A device that `requiresConfirmation` (the sauna heater) is refused until you pass confirm: true, which you may do only after the person explicitly agreed. Answers \"sent\" when Home Assistant accepts the command; check get_home_state afterwards for the result.",
       inputSchema: {
         deviceId: z.string().min(1).max(120).describe("The device id from get_home_state."),
         command: z.enum(DEVICE_COMMANDS).describe("What to do."),
-        value: z.number().optional().describe("For set_brightness / set_position / set_volume (0-100), set_temperature (°C), set_bed_level (-100…+100)."),
+        value: z.number().optional().describe("For set_brightness / set_position / set_volume (0-100), set_temperature (°C), set_bed_level (-100…+100), set_heat_level (0 off, 1 low, 2 medium, 3 high)."),
         confirm: z.boolean().optional().describe("Required true for a device that requiresConfirmation, after the person agreed."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { unitEntityIds } from "./coolmaster";
+import { levelCall } from "./floorLevel";
+import { HEAT_LEVELS } from "./commandRules";
 import type { Device } from "./registry";
 
 /**
@@ -70,6 +72,12 @@ export const CommandSchema = z.discriminatedUnion("command", [
     command: z.literal("set_bed_level"),
     level: z.number().int().min(-100).max(100),
   }),
+  // Underfloor heating by level (lib/floorLevel): the share of each hour
+  // the zone's relay is on. Only zones with a level selector take it.
+  z.object({
+    command: z.literal("set_heat_level"),
+    level: z.enum(HEAT_LEVELS),
+  }),
   // Door locks (Yale, Phase F). Interactive-only: the command route enforces
   // the security tier (role + confirm + password on unlock) and lib/execute
   // refuses locks outright, keeping them out of scenes/automations/assistant.
@@ -104,6 +112,7 @@ const CAPABILITY_FOR_COMMAND: Record<Command["command"], string> = {
   set_fan_speed: "vacuum_control",
   set_fan_mode: "fan_mode",
   set_bed_level: "bed_level",
+  set_heat_level: "heat_level",
   lock: "lock_unlock",
   unlock: "lock_unlock",
 };
@@ -192,6 +201,10 @@ export function buildServiceCall(device: Device, cmd: Command): ServiceCall {
   if (device.kind === "bed") {
     throw new Error("bed commands are executed by the Eight Sleep adapter (lib/eightsleep)");
   }
+  // A level-driven floor is commanded through its level selector, never the
+  // relay the Home Assistant automation owns (lib/floorLevel).
+  const viaLevel = levelCall(device, cmd);
+  if (viaLevel) return viaLevel;
   const target = { entity_id: device.entityId };
   // Climate zones command their CoolMaster units directly — the bridge is the
   // authority; the Control4 proxy only ever handled on/off and drops setpoints.
@@ -285,6 +298,10 @@ export function buildServiceCall(device: Device, cmd: Command): ServiceCall {
     case "set_bed_level":
       // Only kind "bed" carries bed_level, and bed threw above — unreachable.
       throw new Error("set_bed_level is a bed command");
+    case "set_heat_level":
+      // Only a zone with a level selector carries heat_level, and levelCall
+      // answered for it above — unreachable.
+      throw new Error("set_heat_level needs a floor with a level selector");
     case "lock":
       return { domain: "lock", service: "lock", data: target };
     case "unlock":

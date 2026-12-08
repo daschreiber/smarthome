@@ -23,6 +23,7 @@ export type Capability =
   | "transport"
   | "vacuum_control"
   | "bed_level"
+  | "heat_level"
   | "lock_unlock";
 
 export interface MapRow {
@@ -78,6 +79,12 @@ export interface MapRow {
    *  Den TV "can stay off" — its Morning wake landed it on television as
    *  often as on art). */
   art_frame_off_only?: boolean;
+  /** Underfloor heating only: the Home Assistant selector that holds this
+   *  relay's level (Off / Low / Medium / High), which an automation there
+   *  turns into on-time each hour (lib/floorLevel). With it, the room's
+   *  heating control picks a level instead of switching the relay. A relay
+   *  registered under two rooms carries the same selector on both rows. */
+  level_entity?: string;
 }
 
 export interface Device {
@@ -111,6 +118,8 @@ export interface Device {
   artModeEntityId?: string;
   /** See MapRow.art_frame_off_only. */
   artFrameOffOnly?: boolean;
+  /** See MapRow.level_entity. */
+  levelEntityId?: string;
 }
 
 /** Shared app-wide slug: scene and automation ids use the same rules as
@@ -181,7 +190,11 @@ export function buildDevices(rows: MapRow[]): Device[] {
         group: "Climate & Comfort",
         category: row.category,
         visible: true,
-        capabilities: ["on_off" as const],
+        // A zone with a level selector also takes Off / Low / Medium / High.
+        capabilities: row.level_entity
+          ? ["on_off" as const, "heat_level" as const]
+          : ["on_off" as const],
+        ...(row.level_entity ? { levelEntityId: row.level_entity } : {}),
       };
     }
     let id = `${slug(row.room || "whole_house")}__${slug(row.display_name)}`;

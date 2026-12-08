@@ -2439,7 +2439,7 @@ TV app; whether it lands on Fitness depends on where the app last was.
   wrong for this model; read the right one off the TV before changing it.
 
 
-## 2026-11-23 — Master Bathroom and Entrance+Kitchen floor-heating relays swapped (test pending)
+## 2026-11-23 — Master Bathroom and Entrance+Kitchen floor-heating relays swapped (refuted 2026-12-07, see that entry)
 
 Owner: the relay marked "Master Bathroom" on the panel (and in HA as
 `light.knx_switch_6th_fh_master_bathroom`) seems to warm the **kitchen**
@@ -2798,3 +2798,163 @@ Railway variable needed; `LIFTWATCH_TV_ENTITY` still pins one if ever wanted.
   `media_player.master_bedroom_master_bedroom_lift_tv`.
 - [ ] The Cast receiver is still the ON path and the fallback off; nothing
   changed there.
+
+## 2026-12-07 — 6th-floor underfloor heating: relays, thermostats and floors tested; the 23 November swap was wrong
+
+The system is **electric** (the installer's plan is titled "electric heating
+zones"). Each KNX relay feeds one dial thermostat in the electricity cupboard
+(switch I/O, dial 10–40 °C, red lamp when live and calling for heat); the
+thermostat then feeds the floor. So a cold floor has three possible causes:
+wrong mapping, thermostat switch at O, or dial below floor temperature.
+
+### Relay → thermostat (lamp test, 2026-12-06 morning)
+
+All relays off, all 6th-floor thermostats at I and max, one relay on at a
+time; the owner read which lamp lit.
+
+| HA relay | Thermostat that lit |
+| --- | --- |
+| `light.knx_switch_6th_fh_mbr` | "MBR" |
+| `light.knx_switch_6th_fh_master_bathroom` | "MBR bathroom" |
+| `light.knx_switch_6th_fh_entrance_kitchen` | TH4 "kitchen and corridor" |
+| `light.knx_switch_6th_fh_lounge_dining` | TH3 "lounge and dining area" |
+
+Relay names and panel labels agree. The TH numbers seen (3, 4) match the
+plan's zone numbers.
+
+### Thermostat → floor (barefoot, one relay at a time)
+
+| Relay on alone | Period | Floor felt |
+| --- | --- | --- |
+| `…6th_fh_master_bathroom` | 12-06 07:22 → 20:47 | Only the walk-in closet warm; bathroom not |
+| `…6th_fh_entrance_kitchen` | 12-06 20:47 → 12-07 11:44 | Bathroom cold at 12:28 |
+| `…6th_fh_mbr` added | 12-07 11:44 → | By evening: bedroom and bathroom warm, closet cool |
+
+Conclusions:
+
+- The thermostat labelled "MBR bathroom" heats the **walk-in closet** (the
+  wardrobe room between the kitchen corridor and the bathroom, entered from
+  the bedroom). The panel label is wrong.
+- The **MBR** relay heats the master bedroom **and** the master bathroom.
+  The bathroom has no control of its own.
+- The 23 November swap is refuted: Entrance+Kitchen does not heat the
+  bathroom. The kitchen floor that seemed to follow the "Master Bathroom"
+  relay then is not explained by this; the closet shares a wall with the
+  kitchen corridor.
+
+### App change (`data/entity_map.json` and the `web/data/` copy)
+
+| HA relay | Was filed under | Now filed under |
+| --- | --- | --- |
+| `…6th_fh_entrance_kitchen` | Master Bathroom | Entrance and Kitchen |
+| `…6th_fh_master_bathroom` | Entrance and Kitchen | Master Corridor (the closet lives there in the map) |
+| `…6th_fh_mbr` | Master Bedroom | Master Bedroom and Master Bathroom (second row appended) |
+
+New device id `master_corridor__underfloor_heating`. The ids
+`master_bathroom__`, `entrance__` and `kitchen__underfloor_heating` keep
+their names but now drive different relays.
+
+### Still open
+
+- [ ] Kitchen and corridor floor not yet confirmed by feel with TH4 on, and
+  TH4's switch/lamp was not re-checked after the lamp test.
+- [ ] Lounge+Dining not floor-tested (lounge end vs dining end).
+- [ ] Utility Room: the owner reports its floor is wired to its own separate
+  panel; what `light.knx_switch_6th_fh_utility` drives is unknown.
+- [ ] 5th floor: nothing tested. The plan has 9 zones for 9 relays but the
+  grouping differs (plan zones 6 and 7 are separate, the relay is "Guest
+  Bathroom+Small Guest room"; relays exist for both Sauna and Downstairs
+  toilet where the plan shows one small zone, 11).
+- [ ] Relabel the "MBR bathroom" thermostat on the panel and rename the HA
+  entity once the owner agrees.
+
+## 2026-12-08 — Underfloor heating by level: Off / Low / Medium / High on the 6th floor
+
+The dial thermostats sit in the electricity cupboard and are awkward to
+reach, so the owner asked for the heating to be adjustable from the app.
+
+### What the house can measure (read-only survey)
+
+- No floor temperature anywhere, and nothing on the KNX bus but A/C
+  setpoints (`10/3/x`, sent by the wall controllers; no measured values).
+- Room air from the Echo devices in the Master Bedroom, Lounge and Kitchen
+  (`sensor.*_alexa_temperature`, via Amazon's cloud). They track the floor
+  heating, but go `unavailable` for 5-10 minutes many times a day, once for
+  70 minutes in the week checked.
+- Room air from the A/C units. Not usable: the bedroom unit reads 25-28 °C
+  where the Echo reads 19-22 °C, and one lounge unit sits about 4 °C above
+  the other.
+- Nothing at all for the Master Bathroom, the walk-in closet, the Entrance,
+  or the 5th-floor Guest Bathroom and Downstairs Toilet.
+
+### Tried and withdrawn the same day: Echo-fed thermostats
+
+Two `generic_thermostat` helpers (bedroom, lounge) on the Echo readings,
+with a stale-reading cut-off. They worked — the bedroom one switched TH1 off
+by itself at 23.9 °C — but the owner judged a thermostat on an unreliable
+reading the wrong tool and asked for fixed levels instead. Helpers, wrapper
+switches and the cut-off automation were deleted; nothing of them remains.
+
+### Built in Home Assistant (UI helpers, not in this repository)
+
+| Selector (`input_select`, options Off / Low / Medium / High) | Relay | Panel | Offset |
+| --- | --- | --- | --- |
+| `master_bedroom_floor_heating_level` | `light.knx_switch_6th_fh_mbr` | TH1 (bedroom + bathroom) | 0 |
+| `lounge_floor_heating_level` | `light.knx_switch_6th_fh_lounge_dining` | TH3 | 20 |
+| `kitchen_floor_heating_level` | `light.knx_switch_6th_fh_entrance_kitchen` | TH4 | 40 |
+| `walk_in_closet_floor_heating_level` | `light.knx_switch_6th_fh_master_bathroom` | TH2 | 30 |
+
+`automation.floor_heating_levels` (id `floor_heating_levels`) runs every
+minute, on any selector change, and at Home Assistant start. For each zone
+the relay is on while `(minute + offset) mod 60` is below 20 (Low), 40
+(Medium) or 60 (High). The offsets stagger the zones through the hour so
+they do not all draw power together. Off switches the relay off once, when
+the level is set, and then leaves the relay alone — so a relay can still be
+switched by hand (a lamp test, the live app's old buttons) while its level
+is Off. On any other level the automation puts the relay back within a
+minute.
+
+The Utility Room relay is left out (its floor is on its own panel). The 5th
+floor is unchanged: plain relays.
+
+Tested on the closet zone: High switched the relay on, Low in the resting
+part of its hour switched it off, Off left it off, and a relay switched on
+by hand under level Off was still on a tick later. Setting the bedroom to
+Medium switched TH1 on. Starting levels: bedroom Medium, lounge High (its
+floor test is still running), kitchen High (TH4 was already on; the floor
+does not heat — contractor memo), closet Off.
+
+The dials stay at I as the floor-temperature ceiling and should be set once
+to about 28-30 (they were at 40).
+
+### App change
+
+`level_entity` on the six 6th-floor `floor_heating` rows
+(`data/entity_map.json`). For such a device every command goes to the
+selector, never the relay (`web/src/lib/floorLevel.ts`): a new
+`set_heat_level` command (off / low / medium / high), `turn_off` = Off,
+`turn_on` = Medium. "On" now means a level is set; the card
+(`FloorLevelCard`) shows the four-way segment and "heating now" / "resting"
+from the relay. Device ids are unchanged. Auto-off timers count from when
+the level was set. Agents (assistant, MCP) send the level as a number 0-3.
+
+Checked in the app against a stand-in Home Assistant serving a capture of
+the live states (a local run starts a second scheduler, which must not
+command the real house): Systems → Underfloor heating and the Master
+Bedroom room view show the levels, and tapping Low (lounge) and High
+(closet) sent `input_select.select_option` to the right selectors, both
+read back verified.
+
+### Still open
+
+- [ ] Deploy: until this is merged the live app's heating buttons still
+  switch the relays directly, and on a zone whose level is not Off the
+  automation will undo them within a minute.
+- [ ] Whether Low / Medium feel right (20 / 40 minutes an hour), and
+  whether a fourth level is wanted.
+- [ ] Shelly H&T Gen3 sensors were bought for the bathroom, closet and
+  entrance; with levels they are for display only.
+- [ ] Floor temperature proper needs the buried probes read on KNX — a
+  question for the installer (probe type, compatible input module).
+- [ ] The A/C and the floor heating can run against each other (the bedroom
+  A/C cooled overnight on 7-8 December with TH1 on). The owner accepts this.

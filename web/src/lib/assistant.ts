@@ -9,6 +9,7 @@ import { registry } from "./registry";
 import { listScenes } from "./scenes";
 import { nowParts, type Action, type AutomationSpec } from "./automations";
 import type { Command } from "./commands";
+import { HEAT_LEVELS } from "./commandRules";
 
 /**
  * Conversational layer (docs/CONVERSATIONAL_LAYER_AND_EXPANSION.md).
@@ -29,7 +30,7 @@ export const DEVICE_COMMANDS = [
   "turn_on", "turn_off", "set_brightness", "open", "close", "stop",
   "set_position", "set_temperature", "set_volume",
   "start_cleaning", "pause_cleaning", "return_to_dock",
-  "set_bed_level",
+  "set_bed_level", "set_heat_level",
 ] as const;
 
 // Structured-outputs-safe schema (no records, no optionals — nullable instead).
@@ -147,6 +148,13 @@ export function toCommand(action: Extract<LlmAction, { type: "device" }>): Comma
       // Eight Sleep's own -100 (cool) … +100 (warm) scale, not a percent.
       if (v == null) throw new Error("set_bed_level needs a value");
       return { command: "set_bed_level", level: Math.min(100, Math.max(-100, Math.round(v))) };
+    case "set_heat_level": {
+      // Underfloor heating levels as a number: 0 off, 1 low, 2 medium, 3 high.
+      if (v == null) throw new Error("set_heat_level needs a value");
+      const i = Math.round(v);
+      if (i < 0 || i >= HEAT_LEVELS.length) throw new Error("set_heat_level takes 0 (off), 1 (low), 2 (medium) or 3 (high)");
+      return { command: "set_heat_level", level: HEAT_LEVELS[i] };
+    }
     default:
       return { command: action.command };
   }
@@ -246,6 +254,7 @@ ${aliases}
 - Use ONLY deviceId/sceneId values listed above. Never invent identifiers. If nothing matches, use "clarify".
 - "the lights in X" or "X lights" → prefer a room action (lights_on/lights_off) over listing devices.
 - Device values: brightness/position/volume are percent 0-100; temperature is °C (rooms 10-32, sauna 40-100).
+- Underfloor heating (kind "heating"): a floor whose capabilities include "heat_level" is set with set_heat_level, value 0 (off), 1 (low), 2 (medium) or 3 (high) — the share of each hour the floor is on, NOT degrees. turn_on on such a floor means medium. Other floors take only turn_on / turn_off.
 - Eight Sleep bed sides (kind "bed"): warmth uses set_bed_level with value -100 (coolest) to +100 (warmest) — NOT degrees, NOT percent. "Warm the bed" → turn_on then set_bed_level around +30; "cool the bed" → around -30; "pre-warm at 21:30" is an automation with those two actions. Bed sides never join room light actions or scene captures.
 - The sauna is safety-sensitive: propose it only when explicitly asked, never include it in room actions or scene captures, and say clearly in the message that confirming will start/stop the heater.
 - The robot vacuums are per-floor: the Lounge vacuum cleans floor 6, the Den vacuum cleans floor 5. "vacuum/clean the lounge", "clean floor 6", "clean upstairs" → start_cleaning on that floor's vacuum; "send it home/back" → return_to_dock. Vacuums never join room light actions or scene captures.

@@ -22,6 +22,13 @@ export const SYSTEM_COMMANDS: Record<SystemKey, Command["command"][]> = {
   shades: ["open", "close", "stop"],
 };
 
+/**
+ * Underfloor-heating levels (lib/floorLevel): the share of each hour a
+ * zone's relay is on — off, a third, two thirds, all of it.
+ */
+export const HEAT_LEVELS = ["off", "low", "medium", "high"] as const;
+export type HeatLevel = (typeof HEAT_LEVELS)[number];
+
 /** Per-kind safe set-point ranges (°C), enforced server-side. */
 export function temperatureBounds(kind: Device["kind"]): { min: number; max: number } {
   switch (kind) {

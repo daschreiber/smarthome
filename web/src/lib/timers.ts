@@ -3,6 +3,7 @@ import path from "node:path";
 import { readJsonFile, writeJsonFile } from "./store";
 import { getDevice, registry, type Device } from "./registry";
 import type { HaState } from "./ha";
+import { powerRead } from "./floorLevel";
 
 /**
  * Auto-off timers: "whenever this device turns on, turn it off after N
@@ -94,8 +95,11 @@ export function dueTimers(
     if (!rule.enabled) continue;
     const device = registry().byId.get(rule.deviceId);
     if (!device) continue;
-    const st = states.get(device.entityId);
-    if (!st || st.state !== "on") continue;
+    // A level-driven floor counts from when its level was set, not from the
+    // relay's latest burst (lib/floorLevel).
+    const power = powerRead(device);
+    const st = states.get(power.entityId);
+    if (!st || !power.isOn(st.state)) continue;
     const changed = Date.parse(st.last_changed);
     if (!Number.isFinite(changed)) continue;
     if (nowMs - changed >= rule.afterMinutes * 60_000) due.push({ rule, device });

@@ -9,6 +9,8 @@ import { appKeyHeaders } from "@/lib/appKey";
 import { errorFrom, networkError } from "@/lib/fetchError";
 import { systemSummary } from "@/lib/systemSummary";
 import ClimateCard from "./ClimateCard";
+import FloorLevelCard from "./FloorLevelCard";
+import type { HeatLevel } from "@/lib/commandRules";
 
 /**
  * Phase C app shell in the decided design direction (docs/DESIGN_DIRECTION.md):
@@ -39,6 +41,11 @@ interface UiDevice {
   currentTemperature: number | null;
   targetTemperature: number | null;
   hvacMode: string | null;
+  /** Level-driven underfloor heating only (lib/floorLevel): the level, and
+   * whether the relay is on right now (the device's "on" means a level is
+   * set, not that the mat is drawing power this minute). */
+  heatLevel?: HeatLevel | null;
+  heatingNow?: boolean;
   /** Sauna only: why the card is unavailable, when it is. */
   note?: string | null;
   /** Sauna only: pending auto-stop time (HH:MM house time). */
@@ -177,6 +184,14 @@ function optimisticPatch(
     case "set_temperature": {
       const t = body.temperature as number;
       return { patch: { targetTemperature: t }, done: (d) => d.targetTemperature === t, until };
+    }
+    case "set_heat_level": {
+      const level = body.level as HeatLevel;
+      return {
+        patch: { heatLevel: level, state: level === "off" ? "off" : "on" },
+        done: (d) => d.heatLevel === level,
+        until,
+      };
     }
     case "set_fan_mode":
       return { patch: { fanSpeed: body.fanMode as string }, done: (d) => d.fanSpeed === body.fanMode, until };
@@ -1448,6 +1463,11 @@ function Device({
   if (d.kind === "noise") return <NoiseCard d={d} busy={busy} send={send} />;
   if (d.kind === "bed") return <BedCard d={d} busy={busy} send={send} star={star} />;
   if (d.kind === "climate") return <ClimateCard d={d} hero flashCls={flashClass(flash)} busy={busy} send={send} star={star} />;
+  // A level-driven floor gets the Off | Low | Medium | High card; a plain
+  // relay floor keeps the toggle row below.
+  if (d.kind === "heating" && d.capabilities.includes("heat_level")) {
+    return <FloorLevelCard d={d} title={d.label} flashCls={flashClass(flash)} busy={busy} send={send} star={star} />;
+  }
   if (d.kind === "vacuum") return <VacuumCard d={d} flash={flash} busy={busy} send={send} star={star} />;
   // Media zones with selectable inputs (the Control4 matrix rooms) get the
   // full source/transport card; plain streamers keep the toggle row below.

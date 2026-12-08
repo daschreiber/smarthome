@@ -533,11 +533,12 @@
   "domain": "light",
   "original_name": "KNX Switch 6th - FH - Entrance+Kitchen",
   "display_name": "Floor Heating",
-  "room": "Master Bathroom",
+  "room": "Entrance",
   "floor": 6,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.kitchen_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_entrance_strip",
@@ -1080,7 +1081,8 @@
   "floor": 6,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.lounge_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_lounge_cove",
@@ -1197,11 +1199,12 @@
   "domain": "light",
   "original_name": "KNX Switch 6th - FH - Master Bathroom",
   "display_name": "Floor Heating",
-  "room": "Entrance",
+  "room": "Master Corridor",
   "floor": 6,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.walk_in_closet_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_master_bathroom_strip",
@@ -1314,7 +1317,8 @@
   "floor": 6,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.master_bedroom_floor_heating_level"
  },
  {
   "entity_id": "light.knx_dimmer_master_bedroom_lights",
@@ -2230,14 +2234,27 @@
   "visible": true
  },
  {
-  "entity_id": "light.knx_switch_6th_fh_master_bathroom",
+  "entity_id": "light.knx_switch_6th_fh_entrance_kitchen",
   "domain": "light",
-  "original_name": "KNX Switch 6th - FH - Master Bathroom",
+  "original_name": "KNX Switch 6th - FH - Entrance+Kitchen",
   "display_name": "Floor Heating",
   "room": "Kitchen",
   "floor": 6,
   "category": "floor_heating",
   "group": "Climate & Comfort",
-  "visible": false
+  "visible": false,
+  "level_entity": "input_select.kitchen_floor_heating_level"
+ },
+ {
+  "entity_id": "light.knx_switch_6th_fh_mbr",
+  "domain": "light",
+  "original_name": "KNX Switch 6th - FH - MBR",
+  "display_name": "Floor Heating",
+  "room": "Master Bathroom",
+  "floor": 6,
+  "category": "floor_heating",
+  "group": "Climate & Comfort",
+  "visible": false,
+  "level_entity": "input_select.master_bedroom_floor_heating_level"
  }
 ]

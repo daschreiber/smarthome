@@ -34,6 +34,24 @@ describe("systemDevices", () => {
     expect(kitchen).toBeDefined();
     expect(kitchen!.id).not.toBe(entrance!.id);
     expect(kitchen!.entityId).toBe(entrance!.entityId);
+    expect(kitchen!.entityId).toBe("light.knx_switch_6th_fh_entrance_kitchen");
+  });
+
+  it("heating: the MBR relay warms the bedroom and the bathroom, each with its own control", () => {
+    const heating = systemDevices("heating");
+    const bedroom = heating.find((d) => d.room === "Master Bedroom");
+    const bathroom = heating.find((d) => d.room === "Master Bathroom");
+    expect(bedroom).toBeDefined();
+    expect(bathroom).toBeDefined();
+    expect(bathroom!.id).not.toBe(bedroom!.id);
+    expect(bathroom!.entityId).toBe(bedroom!.entityId);
+    expect(bathroom!.entityId).toBe("light.knx_switch_6th_fh_mbr");
+  });
+
+  it("heating: the relay the panel calls Master Bathroom is the walk-in closet (Master Corridor)", () => {
+    const closet = systemDevices("heating").find((d) => d.room === "Master Corridor");
+    expect(closet).toBeDefined();
+    expect(closet!.entityId).toBe("light.knx_switch_6th_fh_master_bathroom");
   });
 });
 
@@ -42,7 +60,8 @@ describe("systemTargets", () => {
     const targets = systemTargets("heating", "turn_off");
     const entities = targets.map((d) => d.entityId);
     expect(new Set(entities).size).toBe(entities.length);
-    expect(targets.length).toBe(systemDevices("heating").length - 1);
+    // Two relays serve two rooms each: Entrance+Kitchen, and MBR (bedroom + bathroom).
+    expect(targets.length).toBe(systemDevices("heating").length - 2);
   });
 
   it("still reaches the shared relay when only the second room is swept", () => {

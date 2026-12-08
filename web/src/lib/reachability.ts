@@ -1,4 +1,5 @@
 import { unitEntityIds } from "./coolmaster";
+import { levelEntityId } from "./floorLevel";
 import type { Device } from "./registry";
 
 /**
@@ -29,6 +30,9 @@ export type StateRead = { state: string } | null | undefined;
  */
 export function commandEntityIds(device: Device): string[] {
   if (device.kind === "climate") return unitEntityIds(device) ?? [device.entityId];
+  // A level-driven floor is commanded through its level selector.
+  const selector = levelEntityId(device);
+  if (selector) return [selector];
   return [device.entityId];
 }
 

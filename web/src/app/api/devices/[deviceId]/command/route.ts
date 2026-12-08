@@ -17,6 +17,7 @@ import {
   retryPolicy,
 } from "@/lib/knxLights";
 import { commandEntityIds, deviceUnreachable } from "@/lib/reachability";
+import { levelEntityId, levelExpectedStates } from "@/lib/floorLevel";
 import { saunaSetTemperature, saunaStart, saunaStatus, saunaStop } from "@/lib/sauna";
 import { noiseStatusFresh, noiseTurnOff, noiseTurnOn, setNoiseVolume } from "@/lib/whitenoise";
 import { executeOnDevice, followArtFrames } from "@/lib/execute";
@@ -358,10 +359,16 @@ export async function POST(
       const wantedTemp = cmd.command === "set_temperature" ? cmd.temperature : null;
       const climateUnits = unitEntityIds(device);
       const setpointUnits = wantedTemp != null ? climateUnits : null;
+      // A level-driven floor proves itself on its level selector: the relay
+      // may rightly be off after "on" (the resting part of its hour), so
+      // the relay's state proves nothing (lib/floorLevel).
+      const selector = levelEntityId(device);
       // A multi-unit zone's command targets EVERY unit, so verification must
       // read them all: one unit off with another still running is not a
       // proven zone-wide off (Codex review, PR #89).
-      const readbackIds = climateUnits?.length ? climateUnits : [device.entityId];
+      const readbackIds = climateUnits?.length
+        ? climateUnits
+        : selector ? [selector] : [device.entityId];
       type Read = { state: string; attributes: Record<string, unknown> } | null;
       const setpointReached = (ss: Read[]) =>
         !!setpointUnits && ss.every((s) => !!s && s.attributes.temperature === wantedTemp);
@@ -374,7 +381,9 @@ export async function POST(
       const wantedSource = cmd.command === "select_source" ? cmd.source : null;
       const sourceReached = (ss: Read[]) =>
         wantedSource != null && !!ss[0] && ss[0].attributes.source === wantedSource;
-      const expected = expectedStates(cmd, device.kind);
+      const expected = selector
+        ? levelExpectedStates(cmd)
+        : expectedStates(cmd, device.kind);
       const stateReached = (ss: Read[]) =>
         !!expected && ss.length > 0 && ss.every((s) => !!s && expected.includes(s.state));
       // KNX light telegrams go missing on this bus, and a lost turn-on is

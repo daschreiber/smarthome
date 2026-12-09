@@ -195,6 +195,19 @@ body {
 .dev.on .st { color: var(--active); }
 .dev.unavailable { opacity: 0.45; }
 .dev.paused { opacity: 0.55; }
+/* Swipe-to-delete (Automations): the red action sits behind the row, which
+   slides left over it. The wrapper takes the row's bottom margin so the
+   action is exactly the card's height. */
+.swipe-wrap { position: relative; overflow: hidden; border-radius: var(--radius); margin-bottom: 8px; }
+.swipe-wrap .dev { margin-bottom: 0; }
+.swipe-action {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 88px;
+  background: var(--danger); color: #fff; border: none; font: inherit; font-weight: 600;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.swipe-row { position: relative; touch-action: pan-y; transition: transform 0.18s ease; will-change: transform; }
+.swipe-row.dragging { transition: none; }
+@media (prefers-reduced-motion: reduce) { .swipe-row { transition: none; } }
 .dev-flash-ok { border-color: var(--accent) !important; }
 .dev-flash-sent { border-color: var(--active) !important; }
 .dev-flash-fail { border-color: var(--danger) !important; }

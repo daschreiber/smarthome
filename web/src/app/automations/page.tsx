@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NavBar from "../NavBar";
 import {
   fireSortKey, houseNow, nextAutomationFire, nextFireLabel, resolveStepTime,
@@ -10,6 +10,7 @@ import { automationGroup } from "@/lib/automationGroups";
 import { addDays, dayRoleResolver, effectiveDay, roleLabel, weekdayOf } from "@/lib/yomtov";
 import { temperatureBounds } from "@/lib/commandRules";
 import { appKeyHeaders } from "@/lib/appKey";
+import { SWIPE_ACTION_WIDTH, settleSwipe, swipeAxis } from "@/lib/swipe";
 
 /**
  * Automations screen: a room-grouped, schedule-ordered list + a room-first
@@ -774,7 +775,12 @@ export default function Automations() {
           // Expanded controls live in a full-width footer BELOW the text —
           // never in the right-hand column, which on a phone squeezes the
           // name to a word per line (seen in the field, 2026-07-26).
-          <div key={a.id} className={`dev${a.enabled && !suppressed ? "" : " paused"}`} style={{ flexDirection: "column", alignItems: "stretch" }}>
+          <SwipeToDelete
+            key={a.id}
+            enabled={a.canDelete && !busy}
+            onDelete={() => { if (window.confirm(`Delete "${a.name}"?`)) post({ action: "delete", id: a.id }); }}
+          >
+          <div className={`dev${a.enabled && !suppressed ? "" : " paused"}`} style={{ flexDirection: "column", alignItems: "stretch" }}>
             <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
               <button
                 aria-expanded={open}
@@ -850,6 +856,7 @@ export default function Automations() {
               </div>
             )}
           </div>
+          </SwipeToDelete>
         );
           })}
         </Fragment>
@@ -1109,6 +1116,96 @@ export default function Automations() {
 
       <NavBar />
     </main>
+  );
+}
+
+/**
+ * Swipe-to-delete for a list row (owner request, 2026-12-09). Drag the row
+ * left to reveal a red Delete behind it; tap that, or keep dragging past
+ * most of the row, to delete — through the same confirm the footer's
+ * Delete button uses, so a stray swipe can't remove an automation. Pointer
+ * events with `touch-action: pan-y` on the row, so a vertical drag still
+ * scrolls the page; a drag that moved the row swallows the click that
+ * would otherwise expand it, and a tap on an open row just closes it.
+ * Rows without delete rights (another user's automation) render as before.
+ */
+function SwipeToDelete({ enabled, onDelete, children }: {
+  enabled: boolean; onDelete: () => void; children: ReactNode;
+}) {
+  const [dx, setDx] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const start = useRef<{ x: number; y: number; from: number } | null>(null);
+  const axis = useRef<"h" | "v" | null>(null);
+  const moved = useRef(false);
+  const row = useRef<HTMLDivElement>(null);
+
+  // A row that loses its delete right (busy, or rights changed) closes.
+  useEffect(() => { if (!enabled) setDx(0); }, [enabled]);
+
+  const onDown = (e: React.PointerEvent) => {
+    if (!enabled || (e.pointerType === "mouse" && e.button !== 0)) return;
+    start.current = { x: e.clientX, y: e.clientY, from: dx };
+    axis.current = null;
+    moved.current = false;
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const s = start.current;
+    if (!s) return;
+    const ddx = e.clientX - s.x, ddy = e.clientY - s.y;
+    if (!axis.current) {
+      axis.current = swipeAxis(ddx, ddy);
+      if (axis.current === "h") {
+        setDragging(true);
+        try { row.current?.setPointerCapture(e.pointerId); } catch { /* not all browsers */ }
+      }
+    }
+    if (axis.current !== "h") return;
+    moved.current = true;
+    setDx(Math.min(0, s.from + ddx)); // left only
+  };
+  const onUp = () => {
+    const s = start.current;
+    start.current = null;
+    const wasHorizontal = axis.current === "h";
+    axis.current = null;
+    if (!s || !wasHorizontal) return;
+    setDragging(false);
+    const settled = settleSwipe(dx, SWIPE_ACTION_WIDTH, row.current?.offsetWidth ?? 0);
+    if (settled === "delete") { setDx(0); onDelete(); }
+    else setDx(settled === "open" ? -SWIPE_ACTION_WIDTH : 0);
+  };
+  // A click right after a drag is the drag's tail, not a tap; a tap on an
+  // open row closes it instead of acting on what's under the finger.
+  const onClickCapture = (e: React.MouseEvent) => {
+    if (moved.current) { moved.current = false; e.preventDefault(); e.stopPropagation(); return; }
+    if (dx !== 0) { e.preventDefault(); e.stopPropagation(); setDx(0); }
+  };
+
+  if (!enabled) return <>{children}</>;
+  const open = dx !== 0;
+  return (
+    <div className="swipe-wrap">
+      <button
+        className="swipe-action"
+        tabIndex={open ? 0 : -1}
+        aria-hidden={!open}
+        onClick={() => { setDx(0); onDelete(); }}
+      >
+        Delete
+      </button>
+      <div
+        ref={row}
+        className={`swipe-row${dragging ? " dragging" : ""}`}
+        style={{ transform: `translateX(${dx}px)` }}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+        onClickCapture={onClickCapture}
+      >
+        {children}
+      </div>
+    </div>
   );
 }
 

@@ -2977,3 +2977,30 @@ The owner asked for the same Off / Low / Medium / High control on floor 5.
 Still open: no 5th-floor floor has been tested by feel, and the plan's zones
 do not line up with the relays there (see 2026-12-07), so a room's control
 may heat a different floor than its name says.
+
+## 2026-12-09 — Swipe an automation to delete it; the sauna A/C "follow rule" is a follower, not an automation
+
+Owner: "Delete the automation that turns the air conditioning on in the
+sauna." Two things came out of it.
+
+**It isn't an automation.** The two Saturday Sauna time switches do include
+an A/C step, but the rule the owner meant is the **Sauna follower** (sauna
+on → Sauna A/C on at 18°, fan high; sauna off → A/C off), a standing house
+rule in `lib/saunawatch`, switched from its own card on the Automations
+screen ("Sauna follower — room A/C"). The house connector (MCP) exposes
+only time switches and timers, so the follower can't be paused from a
+conversation — only from that card. Left for the owner to flip; nothing was
+deleted.
+
+**Swipe to delete.** Automation rows now swipe left (`SwipeToDelete` in
+`app/automations/page.tsx`): a short drag reveals a red Delete behind the
+row for a tap, a long drag past 55% of the row deletes outright. Both go
+through the same `confirm()` as the footer's Delete button, which stays.
+Pointer events with `touch-action: pan-y`, so the page still scrolls
+vertically; a drag that moved the row swallows the tap that would have
+expanded it, and tapping an open row closes it. Only rows the user may
+delete swipe (`canDelete` — admins anything, others their own). Thresholds
+are pure (`lib/swipe.ts`) and tested; `npm test` 703/703, typecheck clean.
+
+- [ ] Live check on the phone: swipe a row left, see Delete, tap it, cancel
+  the confirm — row snaps back. Vertical scroll over a row still scrolls.

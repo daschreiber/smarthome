@@ -54,8 +54,8 @@ npm run typecheck
     that signs agents in as a person (routes under `api/oauth/`,
     `.well-known/`, and the consent page `oauth/authorize`).
     `homeSnapshot.ts` is the bulk state read it shares with `GET /api/home`.
-  - `scheduler.ts` + `sleepwatch.ts` + `saunawatch.ts` — the minute-tick
-    automation engine and the two standing watchers.
+  - `scheduler.ts` + `sleepwatch.ts` (+ `gymwatch.ts`, `liftwatch.ts`) — the
+    minute-tick automation engine and the standing watchers.
   - `audit.ts` — append-only JSONL audit log.
 - `data/` — deploy-time copy of the repo-root `data/` JSON inputs (Railway
   builds with `web` as root, so `../data` is unavailable there).

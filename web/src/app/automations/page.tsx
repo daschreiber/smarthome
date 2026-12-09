@@ -672,7 +672,6 @@ export default function Automations() {
         Standing rules that react to what happens in the house, not to the clock.
       </p>
       <SleepSense away={away} />
-      <SaunaFollower />
       <TvFollower />
       <GymTvFollower />
       <div className="section-label">Auto-off timers</div>
@@ -1128,10 +1127,9 @@ export default function Automations() {
  * scrolls the page; a drag that moved the row swallows the click that
  * would otherwise expand it, and a tap on an open row just closes it.
  * Rows without delete rights (another user's automation) render as before.
- * The follower cards (Sauna, Gym TV, TV, Sleep sense) reuse it with
- * label "Pause": they are standing house rules that can't be deleted, only
- * paused, and a swipe does what their toggle does (owner, 2026-12-09: tried
- * to swipe the Sauna follower away).
+ * The follower cards (Gym TV, TV, Sleep sense) reuse it with label
+ * "Pause": they are standing house rules that can't be deleted, only
+ * paused, and a swipe does what their toggle does (owner, 2026-12-09).
  */
 function SwipeToDelete({ enabled, onDelete, label = "Delete", children }: {
   enabled: boolean; onDelete: () => void;
@@ -1222,63 +1220,6 @@ function SwipeToDelete({ enabled, onDelete, label = "Delete", children }: {
         {children}
       </div>
     </div>
-  );
-}
-
-/**
- * The sauna follower's card: the Sauna room's A/C runs in unison with the
- * sauna — a standing house rule triggered by the sauna's STATE, which the
- * step builder can't express. Server logic lives in lib/saunawatch; this
- * card only reads status and flips enabled.
- */
-function SaunaFollower() {
-  const [st, setSt] = useState<{
-    enabled: boolean; available: boolean; acTemp: number; acFan?: string; canToggle: boolean;
-  } | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/saunawatch", { headers: appKeyHeaders() })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(setSt)
-      .catch(() => setSt(null));
-  }, []);
-
-  // Absent hardware = absent card (no sauna service or no Sauna room A/C).
-  if (!st || !st.available) return null;
-
-  const toggle = () => {
-    setBusy(true);
-    fetch("/api/saunawatch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...appKeyHeaders() },
-      body: JSON.stringify({ enabled: !st.enabled }),
-    })
-      .then((r) => r.json())
-      .then((out) => { if (out.ok) setSt({ ...st, enabled: out.enabled }); })
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <SwipeToDelete label="Pause" enabled={st.enabled && st.canToggle && !busy} onDelete={toggle}>
-    <div className={`dev${st.enabled ? "" : " paused"}`} style={{ alignItems: "flex-start" }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div className="nm">Sauna follower — room A/C</div>
-        <div className="st">
-          {st.enabled
-            ? `sauna on → Sauna A/C on at ${st.acTemp}°, fan ${st.acFan ?? "high"} · sauna off → A/C off · however the sauna was started, app or panel · manual A/C changes mid-session are left alone`
-            : "paused"}
-        </div>
-      </div>
-      <button
-        className="toggle"
-        aria-pressed={st.enabled}
-        aria-label={`Sauna follower ${st.enabled ? "on" : "paused"}`}
-        disabled={busy || !st.canToggle}
-        onClick={toggle}
-      />
-    </div>
-    </SwipeToDelete>
   );
 }
 

@@ -69,15 +69,12 @@ network-scoped, only the login restriction was.
    | `EMAIL_FROM` | optional — sender for reset emails, needs a verified domain on Resend |
    | `AWAY_PATH` | `/data/away.json` — the Away switch's state file |
    | `HOLIDAYS_PATH` | optional — the Jewish-holiday switches (which Yom Tov days follow Shabbat, owner-added dates) default to `/data/holidays.json` whenever the volume is mounted |
-   | `SAUNAWATCH_PATH` | `/data/saunawatch.json` — the sauna-follower watcher's state file |
    | `GYMWATCH_PATH` | optional — the Gym TV follower's state file defaults to `/data/gymwatch.json` whenever the volume is mounted (Gym TV mirrors the gym lights' on/off edges; toggle on the Automations screen) |
    | `LIFTWATCH_PATH` | optional since 2026-09-04 — the TV follower's state file defaults to `/data/liftwatch.json` whenever the volume is mounted (MBR TV mirrors the ceiling lift's edges: down → on, up → off; toggle on the Automations screen) |
    | `LIFTWATCH_TV_ENTITY` | optional — the follower **discovers** the Samsung TV integration's `media_player.*` for the bedroom TV by itself once the integration is configured in HA (`media_player.55_qled` is the TV's Google Cast receiver, whose "off" only quits the cast); set only to pin a specific entity. It is the off target and the power truth; the ON stays on the Cast receiver. The discovered entity survives an HA restart (a "not found" must last 15 min before it is forgotten, and a forgotten one is re-adopted when it reappears; among several look-alikes the one named for the lift is taken — 2026-12-04) |
    | `LIFTWATCH_OFF_ENTITY` | optional — explicit off target override; `media_player.master_bedroom` = Control4 Room Off, only meaningful once the ON also goes through Control4 |
    | `LIFTWATCH_OFF_ATTEMPTS` | optional — off commands per stow, 1–3 (default 1: a power key is a toggle, never retried blind); `3` brings back the "still reads on → send again" enforcement |
    | `HA_HOOK_KEY` | optional — `openssl rand -hex 32`; the key Home Assistant presents (`x-hook-key`) when it relays a wall-keypad Night/Morning press to `POST /api/artframes`, so the picture Frames follow the wall as they follow the app (`ha/artframes_keypad.yaml`, `ha/README.md`). The same string goes into the Green's `secrets.yaml`. Deliberately not `APP_KEY`: this one buys a Frame sweep and nothing else |
-   | `SAUNA_AC_TEMP` | optional — Master Bathroom A/C setpoint while the sauna heats (default 18) |
-   | `SAUNA_AC_FAN` | optional — fan mode for the sauna follower (default `high`) |
    | `COVER_STATE_TRUSTED` | `1` — shade positions come from the native KNX covers and are real; the UI shows sliders/state instead of best-effort buttons (set on Railway 2026-07-26, `knx/README.md` item 8) |
    | `SLEEPWATCH_LIFT_STATE` | optional — lift relay state that means "stowed" (default `off`); shared polarity knob for the sleep watcher and the TV follower |
    | `EIGHTSLEEP_LEFT_TARGET_ENTITY` / `EIGHTSLEEP_RIGHT_TARGET_ENTITY` | Eight Sleep per-side temperature `number.*` entities — a side configured = a bed card side in the app (`docs/EIGHT_SLEEP_SETUP.md`) |

@@ -3024,3 +3024,18 @@ accounts that can't program).
 
 - [ ] Live check: swipe the Sauna follower card left → Pause → the card
   dims and reads "paused"; the toggle re-enables it.
+
+### Same day — the Sauna follower is removed
+
+Owner: "Now delete the sauna follower room AC altogether." The standing rule
+that ran the Sauna room A/C in unison with the sauna (added 2026-07-26, owner
+request then) is gone: `lib/saunawatch.ts`, its test, `GET|POST
+/api/saunawatch`, the scheduler tick and the "Sauna follower — room A/C"
+card on the Automations screen, plus the `SAUNAWATCH_PATH`, `SAUNA_AC_TEMP`
+and `SAUNA_AC_FAN` settings in the deploy notes and `.env.example`. The
+Railway variables themselves, if set, are now ignored and can be removed;
+the `/data/saunawatch.json` state file is orphaned and harmless.
+
+Both Saturday Sauna time switches still carry their own explicit "Sauna A/C
+on" steps; they were not touched. The sauna heater itself and its card are
+unchanged.

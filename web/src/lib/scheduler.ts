@@ -5,7 +5,6 @@ import {
 import { automationActiveNow, isAway } from "./away";
 import { executeAction, executeOnDevice, stepHoldLights } from "./execute";
 import { dueTimers, listTimers } from "./timers";
-import { tickSaunawatch } from "./saunawatch";
 import { tickGymwatch } from "./gymwatch";
 import { tickLiftwatch } from "./liftwatch";
 import { loadSleepwatch, tickSleepwatch } from "./sleepwatch";
@@ -124,11 +123,6 @@ export async function tick(): Promise<void> {
     console.error("[scheduler] liftwatch tick failed:", err);
   }
   await tickSleepwatch();
-  try {
-    await tickSaunawatch();
-  } catch (err) {
-    console.error("[scheduler] saunawatch tick failed:", err);
-  }
   try {
     await tickGymwatch();
   } catch (err) {

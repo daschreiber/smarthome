@@ -22,7 +22,7 @@ import { TV_LIFT_ENTITY, liftSleepState } from "./sleepwatch";
  * already off or unreadable), and never the other way: raising the lift
  * does not turn the wall TV back on. See wallTvOffOnLower.
  *
- * A standing house rule like Sleep sense and the Sauna follower, NOT a
+ * A standing house rule like Sleep sense, NOT a
  * user-authored automation: the trigger is the lift relay's STATE, which
  * the step builder can't express. Evaluated on the scheduler's 30s tick
  * (before Sleep sense, so a bedtime off lands before the noise starts).

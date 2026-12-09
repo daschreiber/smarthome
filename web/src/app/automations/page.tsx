@@ -1128,9 +1128,17 @@ export default function Automations() {
  * scrolls the page; a drag that moved the row swallows the click that
  * would otherwise expand it, and a tap on an open row just closes it.
  * Rows without delete rights (another user's automation) render as before.
+ * The follower cards (Sauna, Gym TV, TV, Sleep sense) reuse it with
+ * label "Pause": they are standing house rules that can't be deleted, only
+ * paused, and a swipe does what their toggle does (owner, 2026-12-09: tried
+ * to swipe the Sauna follower away).
  */
-function SwipeToDelete({ enabled, onDelete, children }: {
-  enabled: boolean; onDelete: () => void; children: ReactNode;
+function SwipeToDelete({ enabled, onDelete, label = "Delete", children }: {
+  enabled: boolean; onDelete: () => void;
+  /** What the revealed action does. "Delete" is red; anything else (the
+   *  followers' "Pause") takes the accent colour — it is reversible. */
+  label?: string;
+  children: ReactNode;
 }) {
   const [dx, setDx] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -1194,12 +1202,12 @@ function SwipeToDelete({ enabled, onDelete, children }: {
   return (
     <div className={`swipe-wrap${open ? " open" : ""}`}>
       <button
-        className="swipe-action"
+        className={`swipe-action${label === "Delete" ? "" : " soft"}`}
         tabIndex={open ? 0 : -1}
         aria-hidden={!open}
         onClick={() => { setDx(0); onDelete(); }}
       >
-        Delete
+        {label}
       </button>
       <div
         ref={row}
@@ -1252,6 +1260,7 @@ function SaunaFollower() {
   };
 
   return (
+    <SwipeToDelete label="Pause" enabled={st.enabled && st.canToggle && !busy} onDelete={toggle}>
     <div className={`dev${st.enabled ? "" : " paused"}`} style={{ alignItems: "flex-start" }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="nm">Sauna follower — room A/C</div>
@@ -1269,6 +1278,7 @@ function SaunaFollower() {
         onClick={toggle}
       />
     </div>
+    </SwipeToDelete>
   );
 }
 
@@ -1303,6 +1313,7 @@ function GymTvFollower() {
   };
 
   return (
+    <SwipeToDelete label="Pause" enabled={st.enabled && st.canToggle && !busy} onDelete={toggle}>
     <div className={`dev${st.enabled ? "" : " paused"}`} style={{ alignItems: "flex-start" }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="nm">Gym TV follower — gym lights</div>
@@ -1320,6 +1331,7 @@ function GymTvFollower() {
         onClick={toggle}
       />
     </div>
+    </SwipeToDelete>
   );
 }
 
@@ -1374,6 +1386,7 @@ function TvFollower() {
   };
 
   return (
+    <SwipeToDelete label="Pause" enabled={st.enabled && st.canToggle && !busy} onDelete={toggle}>
     <div className={`dev${st.enabled ? "" : " paused"}`} style={{ alignItems: "flex-start" }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="nm">TV follower — bedroom lift</div>
@@ -1410,6 +1423,7 @@ function TvFollower() {
         onClick={toggle}
       />
     </div>
+    </SwipeToDelete>
   );
 }
 
@@ -1560,6 +1574,7 @@ function SleepSense({ away }: { away: boolean }) {
   };
 
   return (
+    <SwipeToDelete label="Pause" enabled={st.enabled && st.configured && st.canToggle && !busy} onDelete={toggle}>
     <div className={`dev${st.enabled && !away ? "" : " paused"}`} style={{ alignItems: "flex-start" }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="nm">Sleep sense — white noise</div>
@@ -1583,5 +1598,6 @@ function SleepSense({ away }: { away: boolean }) {
         onClick={toggle}
       />
     </div>
+    </SwipeToDelete>
   );
 }

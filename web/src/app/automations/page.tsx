@@ -1174,6 +1174,14 @@ function SwipeToDelete({ enabled, onDelete, children }: {
     if (settled === "delete") { setDx(0); onDelete(); }
     else setDx(settled === "open" ? -SWIPE_ACTION_WIDTH : 0);
   };
+  // The browser took the gesture (it became a scroll, a system gesture
+  // cut in): the swipe never completed, so it must never delete. Snap shut.
+  const onCancel = () => {
+    start.current = null;
+    axis.current = null;
+    setDragging(false);
+    setDx(0);
+  };
   // A click right after a drag is the drag's tail, not a tap; a tap on an
   // open row closes it instead of acting on what's under the finger.
   const onClickCapture = (e: React.MouseEvent) => {
@@ -1184,7 +1192,7 @@ function SwipeToDelete({ enabled, onDelete, children }: {
   if (!enabled) return <>{children}</>;
   const open = dx !== 0;
   return (
-    <div className="swipe-wrap">
+    <div className={`swipe-wrap${open ? " open" : ""}`}>
       <button
         className="swipe-action"
         tabIndex={open ? 0 : -1}
@@ -1200,7 +1208,7 @@ function SwipeToDelete({ enabled, onDelete, children }: {
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={onUp}
+        onPointerCancel={onCancel}
         onClickCapture={onClickCapture}
       >
         {children}

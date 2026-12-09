@@ -3004,3 +3004,23 @@ are pure (`lib/swipe.ts`) and tested; `npm test` 703/703, typecheck clean.
 
 - [ ] Live check on the phone: swipe a row left, see Delete, tap it, cancel
   the confirm — row snaps back. Vertical scroll over a row still scrolls.
+
+### Same day — the follower cards swipe too (to Pause)
+
+Owner, after the deploy: "I have the sauna follower for AC, which is still
+on, and I still can't swipe to delete it." The follower cards (Sauna, Gym
+TV, TV, Sleep sense) are standing house rules with no delete — only the
+toggle at the right of the card pauses them — and the swipe applied to
+automation rows only. Now the same gesture works on those cards and reveals
+an accent-coloured **Pause** instead of a red Delete; a tap or a long swipe
+does what the toggle does (no confirm — it's reversible). A paused follower
+doesn't swipe; its toggle brings it back. Same `SwipeToDelete`, with a
+`label` prop.
+
+The connector (MCP) still can't pause a follower; the owner's "still on"
+means the toggle wasn't found or didn't register — worth a look at the card
+on the phone (the toggle is the pill at the right edge; it is disabled for
+accounts that can't program).
+
+- [ ] Live check: swipe the Sauna follower card left → Pause → the card
+  dims and reads "paused"; the toggle re-enables it.

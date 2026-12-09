@@ -209,6 +209,7 @@ body {
   visibility: hidden;
 }
 .swipe-wrap.open .swipe-action { visibility: visible; }
+.swipe-action.soft { background: var(--accent); color: var(--accent-ink); }
 .swipe-row {
   position: relative; touch-action: pan-y; transition: transform 0.18s ease; will-change: transform;
   background: var(--bg); /* opaque under a translucent paused card */

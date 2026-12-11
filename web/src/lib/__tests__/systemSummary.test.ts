@@ -23,6 +23,13 @@ describe("systemSummary", () => {
     expect(systemSummary(0, 14, 14, on)).toBe("not responding");
   });
 
+  it("never says all off over a house that never loaded", () => {
+    // 2026-12-11: the app's server had lost Home Assistant, the snapshot
+    // never arrived, and every tile read "all off" under an error banner.
+    expect(systemSummary(0, 0, 0, on)).toBe("not loaded");
+    expect(systemSummary(0, 0, 0, on, "all closed")).toBe("not loaded");
+  });
+
   it("names a partial outage alongside the live count", () => {
     expect(systemSummary(2, 10, 3, on)).toBe("2 on · 3 not responding");
     expect(systemSummary(0, 10, 3, on)).toBe("all off · 3 not responding");
@@ -38,7 +45,8 @@ describe("systemSummary", () => {
     expect(systemSummary(0, 2, 0, on, "all closed")).toBe("all closed");
   });
 
-  it("an empty system is not an outage", () => {
-    expect(systemSummary(0, 0, 0, on)).toBe("all off");
+  it("an empty system is neither an outage nor all off", () => {
+    expect(systemSummary(0, 0, 0, on)).not.toBe("not responding");
+    expect(systemSummary(0, 0, 0, on)).not.toBe("all off");
   });
 });

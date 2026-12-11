@@ -13,6 +13,7 @@ import { getStates } from "./ha";
 import { sunEvents } from "./sun";
 import { effectiveDayNow, needsSunsetToday } from "./holidays";
 import { audit } from "./audit";
+import { tickHaWatch } from "./hawatch";
 
 /**
  * In-process scheduler: ticks every 30s, fires due automation steps once
@@ -133,6 +134,14 @@ export async function tick(): Promise<void> {
     await tickGymwatch();
   } catch (err) {
     console.error("[scheduler] gymwatch tick failed:", err);
+  }
+  // Last, and alone: is the house there at all? Fifteen minutes of "no"
+  // becomes one email (lib/hawatch) — the 2026-12-11 morning nobody heard
+  // about until the blinds stayed down.
+  try {
+    await tickHaWatch();
+  } catch (err) {
+    console.error("[scheduler] hawatch tick failed:", err);
   }
 }
 

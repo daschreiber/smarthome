@@ -121,6 +121,15 @@ should you: reloading the entry interrupts everything that still works, and a
 repoint restarts the whole house. House-wide means **80%+ of the Control4
 lights down**.
 
+**Also not this outage: the app is dead but Home Assistant is fine.** If
+the wall panels work, Home Assistant's own UI works on the LAN and on its
+Nabu Casa URL, and yet the app shows an all-off house, "not loaded", "not
+connected", or a browser's JSON-parser message, then nothing in this
+runbook applies: the app's server has lost its path to the house
+(2026-12-11, five hours). Check `/api/health` on the app, which names the
+cause, and restart Home Assistant first — it reconnects to a different Nabu
+Casa node.
+
 **Collateral that is not this fault.** A bad boot takes other integrations with
 it. On 2026-08-21 the same boot left 28 Alexa entities and 6 Cast players
 unavailable, and Eight Sleep in `setup_error`. None of that is Control4 and

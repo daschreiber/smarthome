@@ -3114,12 +3114,64 @@ below.
 - `OUTAGE_RECOVERY_RUNBOOK.md` §1 — a line telling this fault apart from the
   Control4 one.
 
+### Same morning — the Frames stopped answering Day mode: Home Assistant dropped the Samsung Wake-on-LAN
+
+With the house back, Day mode on the wall still left the 6th-floor Frames
+dark. A `turn_on` sent to each of the four sets through the app's own road
+(the house connector's `control_device`) answered, for every one of them:
+
+```
+service media_player.turn_on failed: HTTP 400
+{"message":"Entity media_player.lounge_tv_qe85ls03dauxsq does not support action media_player.turn_on"}
+```
+
+That is new. On 2026-09-16 the same entities advertised
+`supported_features 24509` with TURN_ON, and the follower's first wake has
+always been the Samsung integration's own magic packet. Upstream removed
+that implicit Wake-on-LAN from the Samsung TV integration (core issue
+#166226, "Samsung TV integration implicit Wake-On-LAN deprecated"; the
+removal is reported as shipping in 2026.10.0); on this install the refusal
+appeared with the core update applied at 08:43 today. Whatever the exact
+release, the result is the same: the Frames' own entities no longer accept
+`turn_on`, and the follower died on that refusal **before** it reached its
+second road, the SmartThings cloud wake entity (`wake_entity` on the row,
+`media_player.living_room_*`), which the Right set has needed since
+September because it ignores magic packets anyway.
+
+Fixed in the app: both command roads (`lib/execute` for scenes,
+automations, the follower and the connector; the card route for a tap)
+fall through to the cloud wake when Home Assistant refuses the local send
+as unsupported. Any other failure still fails the command. Whether the
+cloud wake alone brings a set up from a long standby is the open question
+— Right has done it since September; the others have never had to.
+
+Not done, and the proper fix on the Home Assistant side if the cloud road
+proves unreliable: the standalone **Wake-on-LAN integration** plus one
+`samsungtv.turn_on` *trigger* automation per set sending a magic packet to
+its MAC (the upstream-recommended replacement). Needs the four MACs from
+each set's device page.
+
+### The alert that was missing
+
+`lib/hawatch`, on the scheduler's 30 s tick: `GET /api/` on Home
+Assistant; after **15 minutes** of unbroken failure, **one email** to every
+admin user through Resend (the only channel the app has that does not go
+through Home Assistant), naming the cause and the fix; on recovery, one
+email and one persistent notification inside Home Assistant saying what
+window was missed. One alert per outage, re-armed on recovery, in-memory
+(a restart while down restarts the fifteen minutes). `/api/health` now
+carries `downSince`, `alertedAt`, `lastOkAt` and `lastError`. If
+`RESEND_API_KEY` is not set on Railway the watcher can only log that it
+could not send — set it, or there is still nobody to tell.
+
 ### Follow-ups
 
-- [ ] **Nobody was told.** The house ran five hours without its scheduler
-  and followers and the first sign was blinds that stayed down. A push
-  notification from the scheduler when Home Assistant has been unreachable
-  for 15 minutes would have raised it at 03:30.
+- [x] **Nobody was told.** The house ran five hours without its scheduler
+  and followers and the first sign was blinds that stayed down. → the
+  watcher above; confirm `RESEND_API_KEY` is set on Railway.
+- [ ] **Frames: confirm the cloud wake brings all four 6th-floor sets up
+  from standby** on the next Day mode. If not, the Wake-on-LAN integration
+  route above.
 - [ ] If it happens again: restart Home Assistant first (it reconnects to
   a different Nabu Casa node), then compare the remote URL from a phone off
   Wi-Fi against `/api/health` on the app, which now names the cause.

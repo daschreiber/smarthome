@@ -43,6 +43,27 @@ describe("executeOnDevice — picture Frames", () => {
     expect(calls.mock.calls[0][2].entity_id).toBe(right.entityId);
   });
 
+  it("a refused local turn_on falls through to the cloud wake instead of failing (2026-12-11)", async () => {
+    // HA without the Samsung integration's Wake-on-LAN: the Frame's own
+    // entity answers HTTP 400 "does not support action media_player.turn_on".
+    const right = getDevice("dining__dining_right")!;
+    calls.mockImplementationOnce(async () => {
+      throw new Error(`service media_player.turn_on failed: HTTP 400 {"message":"Entity ${right.entityId} does not support action media_player.turn_on"}`);
+    });
+    await expect(executeOnDevice(right, { command: "turn_on" })).resolves.toBeUndefined();
+    expect(calls.mock.calls.map((c) => [c[1], c[2].entity_id])).toEqual([
+      ["turn_on", right.entityId],
+      ["turn_on", right.wakeEntityId],
+    ]);
+  });
+
+  it("any other refusal of the local send still fails the command", async () => {
+    const right = getDevice("dining__dining_right")!;
+    calls.mockImplementationOnce(async () => { throw new Error("service media_player.turn_on failed: HTTP 500"); });
+    await expect(executeOnDevice(right, { command: "turn_on" })).rejects.toThrow("HTTP 500");
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
   it("a set without a wake entity (Den TV, SmartThings-only) sends once", async () => {
     const den = getDevice("den__den_tv")!;
     await executeOnDevice(den, { command: "turn_on" });

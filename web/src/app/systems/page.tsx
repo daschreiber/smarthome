@@ -60,7 +60,7 @@ export default function Systems() {
       sub: systemSummary(zonesOn, zones.length, zonesDown, (n) => `${n} zone${n === 1 ? "" : "s"} active`), on: zonesOn > 0 },
     { href: "/systems/heating", icon: FlameIcon, title: "Underfloor heating",
       sub: systemSummary(heatingOn, heating.length, heatingDown, (n) => `${n} room${n === 1 ? "" : "s"} heating`), on: heatingOn > 0 },
-    { href: "/systems/shades", icon: BlindsIcon, title: "Shades", sub: `${shadesTotal} shade${shadesTotal === 1 ? "" : "s"}`, on: false },
+    { href: "/systems/shades", icon: BlindsIcon, title: "Shades", sub: shadesTotal === 0 ? "not loaded" : `${shadesTotal} shade${shadesTotal === 1 ? "" : "s"}`, on: false },
   ];
 
   return (

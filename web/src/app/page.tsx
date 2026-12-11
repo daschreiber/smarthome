@@ -408,7 +408,7 @@ export default function Page() {
         setError(null);
         return;
       }
-      if (!res.ok) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(await errorFrom(res, "couldn't load the house"));
       setAuthNeeded(false);
       const out = (await res.json()) as {
         devices: UiDevice[];
@@ -437,7 +437,7 @@ export default function Page() {
       setCoverTrust(out.coverStateTrusted === true);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "failed to load");
+      setError(networkError(err, "couldn't load the house"));
     }
   }, [headers]);
 
@@ -762,8 +762,8 @@ export default function Page() {
             <div>
               <h1 className="h-title">Home</h1>
               <p className="h-sub">
-                {devices.length === 0 && !error
-                  ? "Connecting…"
+                {devices.length === 0
+                  ? error ? "not connected" : "Connecting…"
                   : lightsDownTotal === lightsTotal && lightsTotal > 0
                     ? "lights not responding"
                     : `${lightsOnTotal} light${lightsOnTotal === 1 ? "" : "s"} on` +
@@ -891,12 +891,15 @@ export default function Page() {
                     </div>
                     <div className={`rs ${r.lightsOn > 0 ? "on" : ""}`}>
                       {/* "all off" is a claim about every light — a room whose
-                          lights are unreachable gets the truth instead. */}
-                      {r.lightsOn > 0
-                        ? `${r.lightsOn} light${r.lightsOn === 1 ? "" : "s"} on`
-                        : r.lightsTotal > 0 && r.lightsDown === r.lightsTotal
-                          ? "lights not responding"
-                          : "all off"}
+                          lights are unreachable gets the truth instead, and a
+                          house that never loaded gets no claim at all. */}
+                      {devices.length === 0
+                        ? "not loaded"
+                        : r.lightsOn > 0
+                          ? `${r.lightsOn} light${r.lightsOn === 1 ? "" : "s"} on`
+                          : r.lightsTotal > 0 && r.lightsDown === r.lightsTotal
+                            ? "lights not responding"
+                            : "all off"}
                       {r.lightsDown > 0 && r.lightsDown < r.lightsTotal ? ` · ${r.lightsDown} not responding` : ""}
                       {r.climate?.currentTemperature != null ? ` · ${r.climate.currentTemperature}°` : ""}
                     </div>
@@ -930,9 +933,11 @@ export default function Page() {
             <a className="room-card" href="/systems/shades" style={{ textDecoration: "none", display: "block" }}>
               <div className="rn" style={{ display: "flex", alignItems: "center", gap: 7 }}><BlindsIcon size={18} /> Shades</div>
               <div className={`rs ${coverTrust && shadesOpen > 0 ? "on" : ""}`}>
-                {coverTrust
-                  ? shadesOpen > 0 ? `${shadesOpen} open` : "all closed"
-                  : `${shadesTotal} shade${shadesTotal === 1 ? "" : "s"}`}
+                {shadesTotal === 0
+                  ? "not loaded"
+                  : coverTrust
+                    ? shadesOpen > 0 ? `${shadesOpen} open` : "all closed"
+                    : `${shadesTotal} shade${shadesTotal === 1 ? "" : "s"}`}
               </div>
             </a>
           </div>

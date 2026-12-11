@@ -3024,3 +3024,105 @@ accounts that can't program).
 
 - [ ] Live check: swipe the Sauna follower card left → Pause → the card
   dims and reads "paused"; the toggle re-enables it.
+
+## 2026-12-11 — The app lost the house for five hours while Home Assistant was fine: Railway could not reach the Nabu Casa address
+
+### Symptom
+
+Friday morning. The "Blinds Up (open spaces)" sunrise step did not run.
+Day mode from the wall keypad lit the rooms, but the TVs did not follow.
+The Home view showed a red banner — Safari's own
+"The string did not match the expected pattern." — over a house reading
+"0 lights on", every tile "all off", "0 shades", the floor's A/C mode
+"unknown" and the mode chips gone; only the two custom scenes survived.
+Nothing was wrong with the house: the wall panels, Home Assistant's own UI
+on the LAN **and** its Nabu Casa URL all worked throughout.
+
+Everything that failed goes through one link — the app's server on Railway
+→ the Nabu Casa remote address → Home Assistant. The sunrise automation
+runs in the app's scheduler, the TV follower polls Home Assistant from the
+app, and the mode chips come with the home snapshot. The custom scenes live
+in the app's own store, which is why they alone were still there.
+
+### What the logs showed
+
+The Railway export (filtered to errors) told the whole timeline:
+
+| When (UTC) | What |
+| --- | --- |
+| 2026-12-09 13:22 | PR #164 deployed; one `fetch failed` pair at boot, then clean for 36 hours |
+| 2026-12-11 01:12:09 | `[scheduler] timers tick failed: TypeError: fetch failed`, `[sleepwatch] tick failed`, `[sun] refresh failed` — and the same three every 30 s from then on |
+| 2026-12-11 06:39 | 1,964 such lines, same replica, and not one of them said *why* |
+
+So the link died at **03:12 house time**, well after the deploy, and the
+deployment was not involved. `fetch failed` is Node's wording for a
+failure before any HTTP happened — a name that would not resolve, a
+refused or reset connection, a bad certificate — and the reason lives in
+`err.cause`, which nothing here logged.
+
+Meanwhile, from a cloud session (not on Railway), an unauthenticated
+`GET /api/` to the house's `*.ui.nabu.casa` address answered Home
+Assistant's own `401 Unauthorized` at 06:43:28Z. The remote link was up for
+the internet at large. It was only Railway that could not get through. (That
+probe is the "Login attempt failed from 160.79.106.147" notification in
+Home Assistant — the session's exit address, not an intruder.)
+
+### What was tried, in order
+
+1. **Restarting the Railway service** (about 06:40Z): no effect. The MCP
+   connector's `get_home_state` still answered "Home Assistant is not
+   answering: fetch failed" afterwards. The app appeared to load once, which
+   was a cached page.
+2. **Nabu Casa's 2026-12-10 notice** — remote access being disabled for
+   Home Assistant ≤ 2026.12.1 over a vulnerability, the very update the Green
+   was offering that morning — was the leading theory for a few minutes,
+   and wrong: the remote URL answered from outside, so nothing had been cut.
+3. **The Home Assistant core update** (restart at 06:43Z). The first
+   successful snapshot carries timestamps from 06:43:47Z, seconds after
+   "Home Assistant has started". Whole house back: 115 lights, 16 floor
+   zones, 12 A/C zones, 13 shades, both beds. Still unavailable afterwards:
+   the three outdoor speakers (6th-floor balcony, master balcony, terrace)
+   and the 6th-floor Roborock — separate integrations, not this fault.
+
+### Verdict (probable, not proven)
+
+A path problem between Railway's US West region and the Nabu Casa node the
+house was attached to. Nabu Casa's status page had an open incident on its
+Oregon node since 2026-12-09 20:34Z — connection problems from some
+networks — whose mitigation "takes effect when Home Assistant next starts",
+because a restart reconnects the instance to a different node. The
+restart did exactly that and the path came back at once. It cannot be
+proven from the logs because the logs had no cause; that is the first fix
+below.
+
+### What changed
+
+- `lib/ha.ts` — `haFetch` now rethrows a pre-HTTP failure with the cause in
+  the message (`fetch failed: getaddrinfo ENOTFOUND …`,
+  `fetch failed: CERT_HAS_EXPIRED …`, both halves of a happy-eyeballs
+  `AggregateError`), and our own 5 s abort as "Home Assistant did not answer
+  within 5s". Every logger and `/api/health` get it for free.
+- `lib/fetchError.ts` — `networkError` also translates a body that would
+  not parse, so the home page says "the house server didn't answer
+  properly" instead of quoting Safari. The home page's refresh path now
+  uses `errorFrom` / `networkError` like the rest of the app (it was the one
+  caller still doing `(await res.json()).error` on an error response — the
+  2026-08-30 Terrace Music bug, never fixed here).
+- `lib/systemSummary.ts` — zero devices reads "not loaded", never "all
+  off". The Home view's header says "not connected" under an error, and the
+  room cards and the Shades tile say "not loaded" until the first snapshot.
+- `OUTAGE_RECOVERY_RUNBOOK.md` §1 — a line telling this fault apart from the
+  Control4 one.
+
+### Follow-ups
+
+- [ ] **Nobody was told.** The house ran five hours without its scheduler
+  and followers and the first sign was blinds that stayed down. A push
+  notification from the scheduler when Home Assistant has been unreachable
+  for 15 minutes would have raised it at 03:30.
+- [ ] If it happens again: restart Home Assistant first (it reconnects to
+  a different Nabu Casa node), then compare the remote URL from a phone off
+  Wi-Fi against `/api/health` on the app, which now names the cause.
+- [ ] The cloud environment "smarthome" (personal, one allowed host: the
+  house's Nabu Casa address, no credentials) was created for the probe and
+  can stay for future sessions or be deleted in Settings.

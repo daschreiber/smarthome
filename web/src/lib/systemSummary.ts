@@ -21,7 +21,12 @@ export function systemSummary(
   onLabel: (n: number) => string,
   offLabel = "all off",
 ): string {
+  // Nothing loaded: before the first snapshot lands — or when it never
+  // does — there is no system to describe. "all off" over zero devices is
+  // the 2026-12-11 lie: the app's server had lost the house and the Home
+  // view rendered a tidy, fully-off house under an error banner.
+  if (total === 0) return "not loaded";
   // Everything down: the system has no state to report, only an outage.
-  if (total > 0 && down === total) return "not responding";
+  if (down === total) return "not responding";
   return (on > 0 ? onLabel(on) : offLabel) + (down > 0 ? ` · ${down} not responding` : "");
 }

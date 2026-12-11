@@ -54,9 +54,45 @@ async function haFetch(
       signal: controller.signal,
       cache: "no-store",
     });
+  } catch (err) {
+    throw explainFetchError(err, timeoutMs);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Node's `fetch` rejects every pre-HTTP failure — a name that won't resolve,
+ * a refused or reset connection, a bad certificate — with the same
+ * `TypeError: fetch failed`, and files the actual reason under `cause`.
+ * Every caller here logs `err.message`, so on 2026-12-11 the server wrote
+ * "fetch failed" six thousand times over five hours and said nothing about
+ * what had failed (COMMISSIONING_LOG). Put the cause in the message, where
+ * the logs and the health check will show it. The abort is translated too:
+ * "This operation was aborted" is our own 5s timer, not Home Assistant.
+ */
+export function explainFetchError(err: unknown, timeoutMs: number): Error {
+  if (!(err instanceof Error)) return new Error(String(err));
+  if (err.name === "AbortError") {
+    return new Error(`Home Assistant did not answer within ${timeoutMs / 1000}s`, { cause: err });
+  }
+  if (err.message !== "fetch failed") return err;
+  const cause = (err as { cause?: unknown }).cause;
+  const detail = describeCause(cause);
+  return new Error(detail ? `fetch failed: ${detail}` : "fetch failed (no cause given)", { cause: err });
+}
+
+function describeCause(cause: unknown): string {
+  if (cause instanceof AggregateError && cause.errors.length > 0) {
+    // Happy-eyeballs: one attempt per address family, each with its own reason.
+    return [...new Set(cause.errors.map(describeCause))].filter(Boolean).join("; ");
+  }
+  if (cause instanceof Error) {
+    const code = (cause as { code?: unknown }).code;
+    const msg = cause.message || cause.name;
+    return typeof code === "string" && code && !msg.includes(code) ? `${code} ${msg}` : msg;
+  }
+  return cause == null ? "" : String(cause);
 }
 
 export async function haHealth(): Promise<{ ok: boolean; message: string }> {

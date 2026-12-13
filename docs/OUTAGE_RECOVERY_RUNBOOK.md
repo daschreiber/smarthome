@@ -465,6 +465,7 @@ On this HA build the `config_entries/remove` websocket command returns
 | 2026-08-12 | `10.0.0.33` | Nmap Tracker | throwaway `command_line` sensor, two restarts |
 | 2026-08-21 | `10.0.0.38` | Nmap Tracker, then `c4_scan.py` confirmed it | `shell_command.c4_repoint`, one restart |
 | 2026-12-02 | `10.0.0.34` | `sensor.c4_ip_watch`, confirmed from the Mac's ARP table | `c4_repoint.run` (in-memory, new custom component) after two file-rewrite attempts were clobbered |
+| 2026-12-13 | `10.0.0.40` | `sensor.c4_ip_watch` after a forced refresh (it read `unknown` from the boot) | `c4_recover.py repoint --ip 10.0.0.40 --yes` from a cloud session through the Nabu Casa URL; 13 seconds, no restart |
 
 ---
 

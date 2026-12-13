@@ -3353,3 +3353,29 @@ generator itself starts within seconds; the nine minutes between the A/C
 dropping (15:56) and Home Assistant's boot (16:05) is the gateways and
 Wi-Fi coming back. The app's own A/C entities do not show the outage;
 greying out the A/C cards while on the generator is not built.
+
+## 2026-12-13 (17:00) — Grid back; the return was seen nine minutes late; CoolMaster reload automation added
+
+The grid returned at 16:59:47 house time (every Control4 light dropped out
+of Home Assistant then and was back at 17:07; Control4 reloaded by itself,
+still on `10.0.0.40`). The app kept saying "generator" until 17:09,
+because the CoolMaster entry was still in `setup_retry` ("No UID") and
+Home Assistant retries it at growing intervals. One manual reload at 17:09
+brought all sixteen lines back, and `powerwatch` read "grid" within the
+minute. So the fingerprint holds in both directions, but the way back is
+only as fast as Home Assistant's next retry.
+
+The app cannot reload the entry itself (its token is not an admin's). The
+fix is inside Home Assistant, created through
+`POST /api/config/automation/config/coolmaster_self_heal_reload`:
+
+- **CoolMaster self-heal: reload while every A/C line is unavailable**
+  (`automation.coolmaster_self_heal_reload_while_every_a_c_line_is_unavailable`).
+  Every two minutes, if every `climate.l<n>_<nnn>` line is unavailable, it
+  calls `homeassistant.reload_config_entry` on `climate.l1_101`'s entry.
+  On the generator the reload just fails again.
+
+Tested by firing its action once with the condition skipped: the entry
+reloaded and all sixteen lines stayed available. Its condition has not yet
+been seen firing in a real outage. With it, the app should show the grid
+back within about three minutes of the A/C system having power.

@@ -3410,3 +3410,32 @@ confirmation). A broken A/C gateway on grid power reads as the generator
 and would switch the heating and hot water off; the notification says what
 was switched off, and pausing the rule puts it back. Not yet seen in a real
 outage.
+
+## 2026-12-13 (evening) — Floor levels do not survive a Home Assistant restart on the 5th floor; relays left on at Off
+
+Found while checking the load-shedding rule against the live house.
+
+- **Levels reset.** `input_select.large_guest_room_floor_heating_level` and
+  `…downstairs_toilet…` went Low → Off at 2026-12-11 06:42 UTC, and
+  `…daniel_s_study…` Low → Off at 2026-12-13 13:56 UTC. Both moments are
+  Home Assistant restarts (the 2026.12.2 update; this afternoon's power
+  cut), and neither change has a logbook entry, so nobody made them. The
+  6th-floor selectors (Master Bedroom, Kitchen) kept their levels through
+  the same restarts. Cause not found.
+- **Relays left on.** The "Floor heating levels" automation switches a
+  relay off once when its level is set to Off, then leaves it alone. A
+  level that becomes Off by a restart is not such an event. The Downstairs
+  Toilet and Large Guest Room relays have read on without a break since
+  2026-12-11 06:39 UTC, and Daniel's Study since this afternoon, each with
+  its level at Off. Only the cupboard dial limits them. Left as found,
+  pending the owner's choice between Off and their old Low.
+
+What changed in the app (`loadshed.ts`), because an outage is exactly a
+restart: while the house is plainly on grid power the app notes each
+zone's level on its own volume. When it sheds, a zone whose selector reads
+Off but was at a level on grid power is restored to that level afterwards,
+and a relay still on at level Off is switched off directly.
+
+Still to fix in Home Assistant: why those selectors reset, and the levels
+automation should switch a relay off whenever its level is Off, not only
+on the change.

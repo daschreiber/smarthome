@@ -11,6 +11,7 @@ import { zoneRoomFor } from "./audio";
 import { unverifiedFor } from "./knxLights";
 import { deviceUnreachable, entityUnreachable } from "./reachability";
 import { levelEntityId, levelFromState, levelPowerState } from "./floorLevel";
+import { roomReadings } from "./roomSensors";
 
 /**
  * Full visible-device snapshot joined with live HA state — the one truth
@@ -467,8 +468,12 @@ export async function homeSnapshot(role: Role) {
   // (stuck ~1%), so cover state is hidden everywhere. Set
   // COVER_STATE_TRUSTED=1 once the Control4 feedback is fixed and the
   // open/closed indicators light back up without a code change.
+  // What each room actually reads: the Shelly H&T sensors, by room
+  // (lib/roomSensors). Display only.
+  const roomSensors = roomReadings(haStates);
+
   return {
-    devices, role, floorHeatingRooms, floorModes,
+    devices, role, floorHeatingRooms, floorModes, roomSensors,
     coverStateTrusted: process.env.COVER_STATE_TRUSTED === "1",
   };
 }

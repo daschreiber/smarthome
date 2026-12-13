@@ -3245,3 +3245,41 @@ for six hours). A room card shows the sensor's reading in place of the A/C's
 own thermometer, and the room page shows temperature, humidity and the
 sensor number under the title, or says the sensor is not reporting. Display
 only: nothing is driven from these readings yet.
+
+## 2026-12-13 (midday) — Two sensors on flat-looking batteries; the first rule on a room sensor: the shower follower
+
+**Batteries.** Sensors 4 (Master Bathroom) and 5 (Gym) run on batteries; the
+other five are on USB. After being placed in their rooms both went silent
+for three hours while their displays showed a healthy reading with full
+signal. The display is e-ink: it keeps its last image with no power at all,
+so it proves nothing. The batteries were not seated correctly. Once they
+were, both reported within a minute, and Home Assistant showed
+`external_power` off and battery 100 %. To tell a frozen display from a live
+one: breathe on the vents and press the button; the humidity should jump.
+On batteries the H&T reports only when the reading moves or on an
+occasional check-in, so a reading an hour or two old is normal there.
+
+**Shower follower** (`web/src/lib/steamwatch.ts`, owner request). When the
+Master Bathroom's humidity rises 8 points over the room's own normal, on a
+report no older than ten minutes, the vent and the mirror (its light also
+heats the glass) are switched on. When the humidity is back within 3 points
+they are switched off.
+
+- The normal is a slow-moving baseline learned from the sensor's reports,
+  frozen while a shower runs. The first reading after a start or a
+  re-enable is a baseline, never an action.
+- It switches off only what it switched on, and only if that still reads
+  on. A mirror already on stays on; a vent switched off by hand is not
+  switched back.
+- 45 minutes at most. After a time-limit stop it waits for the air to clear
+  before it will start again; if the air never clears, after three hours
+  the current level becomes the new normal.
+- An unreadable sensor changes nothing, except that the time limit still
+  applies.
+- Pause it on the Automations page (If → then), or `POST /api/steamwatch`.
+  A pause mid-shower leaves the vent and mirror as they are.
+
+The thresholds (8, 3, ten minutes, 45 minutes) are first guesses, not yet
+tested against a real shower. The audit log records humidity and baseline
+on every start and stop, which is what to read when tuning them. The towel
+rail is not part of the rule.

@@ -675,6 +675,7 @@ export default function Automations() {
       <SaunaFollower />
       <TvFollower />
       <GymTvFollower />
+      <ShowerFollower />
       <div className="section-label">Auto-off timers</div>
       <p className="h-sub" style={{ marginTop: -2 }}>
         Whenever the device turns on — from any switch, scene, or app — it turns itself off after
@@ -1327,6 +1328,59 @@ function GymTvFollower() {
         className="toggle"
         aria-pressed={st.enabled}
         aria-label={`Gym TV follower ${st.enabled ? "on" : "paused"}`}
+        disabled={busy || !st.canToggle}
+        onClick={toggle}
+      />
+    </div>
+    </SwipeToDelete>
+  );
+}
+
+/**
+ * The shower follower's card: the Master Bathroom's vent and mirror follow
+ * the room sensor's humidity. Server logic lives in lib/steamwatch; this card
+ * only reads status and flips enabled.
+ */
+function ShowerFollower() {
+  const [st, setSt] = useState<{ enabled: boolean; available: boolean; canToggle: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/steamwatch", { headers: appKeyHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setSt)
+      .catch(() => setSt(null));
+  }, []);
+
+  if (!st || !st.available) return null;
+
+  const toggle = () => {
+    setBusy(true);
+    fetch("/api/steamwatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...appKeyHeaders() },
+      body: JSON.stringify({ enabled: !st.enabled }),
+    })
+      .then((r) => r.json())
+      .then((out) => { if (out.ok) setSt({ ...st, enabled: out.enabled }); })
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <SwipeToDelete label="Pause" enabled={st.enabled && st.canToggle && !busy} onDelete={toggle}>
+    <div className={`dev${st.enabled ? "" : " paused"}`} style={{ alignItems: "flex-start" }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="nm">Shower follower — Master Bathroom</div>
+        <div className="st">
+          {st.enabled
+            ? "humidity jumps → vent and mirror defog on · air back to normal → off (only what it switched on) · 45 minutes at most · switching them yourself is left alone"
+            : "paused"}
+        </div>
+      </div>
+      <button
+        className="toggle"
+        aria-pressed={st.enabled}
+        aria-label={`Shower follower ${st.enabled ? "on" : "paused"}`}
         disabled={busy || !st.canToggle}
         onClick={toggle}
       />

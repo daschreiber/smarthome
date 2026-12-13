@@ -12,6 +12,7 @@ import { unverifiedFor } from "./knxLights";
 import { deviceUnreachable, entityUnreachable } from "./reachability";
 import { levelEntityId, levelFromState, levelPowerState } from "./floorLevel";
 import { roomReadings } from "./roomSensors";
+import { powerStatus } from "./powerwatch";
 
 /**
  * Full visible-device snapshot joined with live HA state — the one truth
@@ -474,6 +475,8 @@ export async function homeSnapshot(role: Role) {
 
   return {
     devices, role, floorHeatingRooms, floorModes, roomSensors,
+    // Grid or generator, as inferred by lib/powerwatch.
+    power: powerStatus(),
     coverStateTrusted: process.env.COVER_STATE_TRUSTED === "1",
   };
 }

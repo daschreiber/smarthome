@@ -436,7 +436,7 @@ export function createHouseMcpServer(caller: McpCaller): McpServer {
     {
       title: "Get home state",
       description:
-        "Live state of every device the agent may see, joined from Home Assistant: on/off, brightness, temperatures and setpoints, shade state, media source and volume, vacuum battery, bed presence, the level of an underfloor-heating zone (heatLevel) and whether it is heating this minute (heatingNow). Optional room filter (canonical name or a synonym). Also reports which rooms have warm floors, each floor's heat/cool mode, and `roomSensors`: the measured temperature (°C) and relative humidity (%) of each room that has a sensor, with `stale: true` when the sensor has not reported for hours. Each device's `id` is what control_device takes.",
+        "Live state of every device the agent may see, joined from Home Assistant: on/off, brightness, temperatures and setpoints, shade state, media source and volume, vacuum battery, bed presence, the level of an underfloor-heating zone (heatLevel) and whether it is heating this minute (heatingNow). Optional room filter (canonical name or a synonym). Also reports which rooms have warm floors, each floor's heat/cool mode, and `roomSensors`: the measured temperature (°C) and relative humidity (%) of each room that has a sensor, with `stale: true` when the sensor has not reported for hours. `power.source` is \"grid\" or \"generator\" (inferred: on the generator the air conditioning has no power, so A/C commands do nothing), or null when unknown. Each device's `id` is what control_device takes.",
       inputSchema: {
         room: z.string().min(1).max(64).optional().describe("Only this room. Canonical name or a synonym; omit for the whole house."),
       },
@@ -460,6 +460,7 @@ export function createHouseMcpServer(caller: McpCaller): McpServer {
           ...(wanted ? { room: wanted } : {}),
           floorHeatingRooms: wanted ? snap.floorHeatingRooms.filter((r) => r === wanted) : snap.floorHeatingRooms,
           floorModes: snap.floorModes,
+          power: snap.power,
           roomSensors: wanted
             ? Object.fromEntries(Object.entries(snap.roomSensors).filter(([r]) => r === wanted))
             : snap.roomSensors,

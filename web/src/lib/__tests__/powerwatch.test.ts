@@ -90,11 +90,13 @@ describe("tickPowerwatch", () => {
   const run = async (states: never[] | Error, now: number) => {
     const notify = vi.fn(async (_subject: string, _text: string) => {});
     const notifyHouse = vi.fn(async (_title: string, _message: string) => {});
+    const shed = vi.fn(async () => ({ done: ["Gym Underfloor heating"], failed: [] }));
+    const restore = vi.fn(async () => ({ done: ["Gym Underfloor heating (low)"], failed: [] }));
     await tickPowerwatch({
       states: async () => { if (states instanceof Error) throw states; return states; },
-      notify, notifyHouse, now: () => now,
+      notify, notifyHouse, shed, restore, now: () => now,
     });
-    return { notify, notifyHouse };
+    return { notify, notifyHouse, shed, restore };
   };
 
   it("tells the admins and the house once on the way down, and once on the way back", async () => {
@@ -104,6 +106,9 @@ describe("tickPowerwatch", () => {
     expect(down.notify).toHaveBeenCalledTimes(1);
     expect(down.notify.mock.calls[0][0]).toMatch(/generator/);
     expect(down.notifyHouse).toHaveBeenCalledTimes(1);
+    expect(down.shed).toHaveBeenCalledTimes(1);
+    expect(down.restore).not.toHaveBeenCalled();
+    expect(down.notify.mock.calls[0][1]).toMatch(/Switched off to spare the generator: Gym Underfloor heating/);
     expect(powerStatus()).toEqual({ source: "generator", since: iso(T0) });
     expect((await run(GENERATOR, T0 + 3_600_000)).notify).not.toHaveBeenCalled();
 
@@ -111,6 +116,9 @@ describe("tickPowerwatch", () => {
     const up = await run(GRID, T0 + 7_200_000 + CONFIRM_GRID_MS);
     expect(up.notify.mock.calls[0][0]).toMatch(/grid/);
     expect(up.notify.mock.calls[0][1]).toMatch(/120 minutes on the generator/);
+    expect(up.restore).toHaveBeenCalledTimes(1);
+    expect(up.shed).not.toHaveBeenCalled();
+    expect(up.notify.mock.calls[0][1]).toMatch(/Switched back on: Gym Underfloor heating \(low\)/);
     expect(powerStatus().source).toBe("grid");
   });
 
@@ -126,7 +134,9 @@ describe("tickPowerwatch", () => {
     await tickPowerwatch({
       states: async () => GENERATOR,
       notify: async () => { throw new Error("resend down"); },
-      notifyHouse: async () => {}, now: () => T0 + CONFIRM_GENERATOR_MS,
+      notifyHouse: async () => {},
+      shed: async () => { throw new Error("shed broke"); }, restore: async () => ({ done: [], failed: [] }),
+      now: () => T0 + CONFIRM_GENERATOR_MS,
     });
     expect(powerStatus().source).toBe("generator");
   });

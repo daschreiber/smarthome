@@ -4,6 +4,7 @@ import { readJsonFile, writeJsonFile } from "./store";
 import { audit } from "./audit";
 import { callService, getStates, type HaState } from "./ha";
 import { notifyAdmins } from "./hawatch";
+import { restoreLoads, shedLoads, shedSummary, type ShedResult } from "./loadshed";
 
 /**
  * Grid or generator?
@@ -113,6 +114,9 @@ export interface PowerwatchDeps {
   states: () => Promise<HaState[]>;
   notify: (subject: string, text: string) => Promise<void>;
   notifyHouse: (title: string, message: string) => Promise<void>;
+  /** Heavy heating off on the way down, back on the way up (lib/loadshed). */
+  shed: (states: HaState[]) => Promise<ShedResult>;
+  restore: (states: HaState[]) => Promise<ShedResult>;
   now: () => number;
 }
 
@@ -121,6 +125,8 @@ const defaultDeps: PowerwatchDeps = {
   notify: (subject, text) => notifyAdmins(subject, text, "powerwatch"),
   notifyHouse: (title, message) =>
     callService("persistent_notification", "create", { title, message, notification_id: "smarthome_power_source" }),
+  shed: shedLoads,
+  restore: restoreLoads,
   now: Date.now,
 };
 
@@ -135,8 +141,10 @@ export async function tickPowerwatch(deps: PowerwatchDeps = defaultDeps): Promis
   inFlight = true;
   try {
     let seen: PowerSource | null = null;
+    let states: HaState[] = [];
     try {
-      seen = sourceFromStates(await deps.states());
+      states = await deps.states();
+      seen = sourceFromStates(states);
     } catch {
       // Unreachable proves nothing: hold the last known source.
     }
@@ -165,6 +173,15 @@ export async function tickPowerwatch(deps: PowerwatchDeps = defaultDeps): Promis
         `The air-conditioning system has power again as of about ${at}` +
         (st.since && mins != null ? `, after roughly ${mins} minute${mins === 1 ? "" : "s"} on the generator (since ${stamp(Date.parse(st.since))})` : "") +
         `.\n\nAnything that was switched off for the outage can go back on. A/C zones return to whatever they were set to.`;
+    }
+    // Heavy heating off on the way down, back on the way up. A failure here
+    // is reported in the note, never allowed to stop it going out.
+    try {
+      const r = changedTo === "generator" ? await deps.shed(states) : await deps.restore(states);
+      const summary = shedSummary(changedTo === "generator" ? "shed" : "restored", r);
+      if (summary) text += `\n\n${summary}`;
+    } catch (err) {
+      text += `\n\nLoad shedding failed: ${err instanceof Error ? err.message : String(err)}`;
     }
     console.log(`[powerwatch] ${st.source ?? "unknown"} → ${changedTo} (since ${next.since})`);
     audit({

@@ -92,11 +92,12 @@ describe("tickPowerwatch", () => {
     const notifyHouse = vi.fn(async (_title: string, _message: string) => {});
     const shed = vi.fn(async () => ({ done: ["Gym Underfloor heating"], failed: [] }));
     const restore = vi.fn(async () => ({ done: ["Gym Underfloor heating (low)"], failed: [] }));
+    const keep = vi.fn(async () => ({}));
     await tickPowerwatch({
       states: async () => { if (states instanceof Error) throw states; return states; },
-      notify, notifyHouse, shed, restore, now: () => now,
+      notify, notifyHouse, shed, restore, keep, now: () => now,
     });
-    return { notify, notifyHouse, shed, restore };
+    return { notify, notifyHouse, shed, restore, keep };
   };
 
   it("tells the admins and the house once on the way down, and once on the way back", async () => {
@@ -122,6 +123,15 @@ describe("tickPowerwatch", () => {
     expect(powerStatus().source).toBe("grid");
   });
 
+  it("keeps floor levels only while plainly on the grid", async () => {
+    savePowerwatch(ON_GRID);
+    expect((await run(GRID, T0)).keep).toHaveBeenCalledTimes(1);
+    expect((await run(GENERATOR, T0 + 30_000)).keep).not.toHaveBeenCalled(); // in doubt
+    savePowerwatch(ON_GEN);
+    expect((await run(GENERATOR, T0)).keep).not.toHaveBeenCalled();
+    expect((await run(GRID, T0)).keep).not.toHaveBeenCalled(); // not yet confirmed
+  });
+
   it("Home Assistant unreachable: the source is held, nobody is told", async () => {
     savePowerwatch(ON_GEN);
     const r = await run(new Error("fetch failed"), T0);
@@ -135,7 +145,7 @@ describe("tickPowerwatch", () => {
       states: async () => GENERATOR,
       notify: async () => { throw new Error("resend down"); },
       notifyHouse: async () => {},
-      shed: async () => { throw new Error("shed broke"); }, restore: async () => ({ done: [], failed: [] }),
+      shed: async () => { throw new Error("shed broke"); }, restore: async () => ({ done: [], failed: [] }), keep: async () => ({}),
       now: () => T0 + CONFIRM_GENERATOR_MS,
     });
     expect(powerStatus().source).toBe("generator");

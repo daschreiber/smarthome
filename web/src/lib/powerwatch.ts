@@ -4,7 +4,7 @@ import { readJsonFile, writeJsonFile } from "./store";
 import { audit } from "./audit";
 import { callService, getStates, type HaState } from "./ha";
 import { notifyAdmins } from "./hawatch";
-import { restoreLoads, shedLoads, shedSummary, type ShedResult } from "./loadshed";
+import { rememberLevels, restoreLoads, shedLoads, shedSummary, type ShedResult } from "./loadshed";
 
 /**
  * Grid or generator?
@@ -152,6 +152,15 @@ export async function tickPowerwatch(deps: PowerwatchDeps = defaultDeps): Promis
     const now = deps.now();
     const { changedTo, next } = evaluatePower(seen, st, now);
     if (next !== st) savePowerwatch(next);
+    // Plainly on grid power, nothing in doubt: note the floor levels, so an
+    // outage that reboots Home Assistant cannot make the house forget them.
+    if (seen === "grid" && next.source === "grid" && !next.pending && deps === defaultDeps) {
+      try {
+        rememberLevels(states);
+      } catch (err) {
+        console.error("[powerwatch] could not note floor levels:", err);
+      }
+    }
     if (!changedTo) return;
 
     const at = stamp(Date.parse(next.since ?? new Date(now).toISOString()));

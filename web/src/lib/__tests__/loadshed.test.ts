@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BOILER_ENTITIES, loadLoadshed, restoreLoads, saveLoadshed, shedLoads, shedSummary, shedTargets } from "../loadshed";
+import { BOILER_ENTITIES, loadLoadshed, rememberLevels, restoreLoads, saveLoadshed, shedLoads, shedSummary, shedTargets } from "../loadshed";
 import { levelEntityId } from "../floorLevel";
 import { callService } from "../ha";
 import { executeOnDevice } from "../execute";
@@ -84,6 +84,32 @@ describe("shedLoads", () => {
     expect(r.failed).toHaveLength(1);
     expect(r.done).toHaveLength(1);
     expect(loadLoadshed().shed).toHaveLength(1);
+  });
+});
+
+describe("a Home Assistant reboot that reset the levels (2026-12-13)", () => {
+  it("sheds a zone whose selector reads Off but was Low on grid power, switches its stuck relay off, and restores Low", async () => {
+    rememberLevels([s(selector, "Low")]);
+    const r = await shedLoads([s(selector, "Off"), s(levelZone.entityId, "on")]);
+    expect(r.done).toEqual([levelZone.label]);
+    expect(executeOnDevice).not.toHaveBeenCalled();
+    expect(vi.mocked(callService).mock.calls.map(([, svc, d]) => [svc, (d as { entity_id: string }).entity_id])).toEqual([["turn_off", levelZone.entityId]]);
+    expect(loadLoadshed().shed).toEqual([expect.objectContaining({ id: levelZone.id, level: "low" })]);
+    vi.mocked(executeOnDevice).mockClear();
+    await restoreLoads([s(selector, "Off"), s(levelZone.entityId, "off")]);
+    expect(vi.mocked(executeOnDevice).mock.calls.map(([, c]) => c)).toEqual([{ command: "set_heat_level", level: "low" }]);
+  });
+
+  it("a relay on with its level at Off and no memory of a level is switched off and not restored", async () => {
+    const r = await shedLoads([s(selector, "Off"), s(levelZone.entityId, "on")]);
+    expect(r.done[0]).toMatch(/relay was on with its level at Off/);
+    expect(loadLoadshed().shed ?? []).toHaveLength(0);
+  });
+
+  it("unreadable selectors do not wipe the memory", () => {
+    rememberLevels([s(selector, "High")]);
+    rememberLevels([s(selector, "unavailable")]);
+    expect(loadLoadshed().levels?.[levelZone.id]).toBe("high");
   });
 });
 

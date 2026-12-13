@@ -50,9 +50,31 @@ export interface LoadshedState {
   /** What is switched off right now because of the generator; null = nothing. */
   shed: ShedItem[] | null;
   shedAt: string | null;
+  /**
+   * Each level zone's level as last seen on grid power, by device id.
+   * Home Assistant restarts when the power fails, and some of its level
+   * selectors come back at Off (seen 2026-12-11 and 2026-12-13 on the 5th
+   * floor), so by the time the generator is confirmed the house has already
+   * forgotten what was on. This is the app's own memory of it.
+   */
+  levels?: Record<string, HeatLevel>;
 }
 
 const DEFAULT_STATE: LoadshedState = { enabled: true, shed: null, shedAt: null };
+
+/** Called while the house is plainly on grid power: note each zone's level. */
+export function rememberLevels(states: HaState[]): void {
+  const by = new Map(states.map((s) => [s.entity_id, s.state]));
+  const levels: Record<string, HeatLevel> = {};
+  for (const d of registry().devices) {
+    const selector = d.category === "floor_heating" ? levelEntityId(d) : null;
+    const level = selector ? levelFromState(by.get(selector)) : null;
+    if (level) levels[d.id] = level;
+  }
+  if (Object.keys(levels).length === 0) return; // selectors unreadable: keep what we have
+  const st = loadLoadshed();
+  if (JSON.stringify(st.levels ?? {}) !== JSON.stringify(levels)) saveLoadshed({ ...st, levels });
+}
 
 function storePath(): string {
   if (process.env.LOADSHED_PATH) return process.env.LOADSHED_PATH;
@@ -118,18 +140,30 @@ export async function shedLoads(states: HaState[]): Promise<ShedResult> {
 
   for (const t of shedTargets()) {
     const selector = t.device ? levelEntityId(t.device) : null;
-    const level = selector ? levelFromState(by.get(selector)) : null;
-    const on = selector ? level != null && level !== "off" : by.get(t.entityId) === "on";
-    if (!on) continue;
+    const current = selector ? levelFromState(by.get(selector)) : null;
+    // A selector Home Assistant reset to Off when it rebooted for the outage:
+    // the level to come back to is the one last seen on grid power.
+    const remembered = selector && current === "off" ? st.levels?.[t.id] : undefined;
+    const level = current && current !== "off" ? current : remembered && remembered !== "off" ? remembered : null;
+    const levelSet = current != null && current !== "off";
+    const relayOn = by.get(t.entityId) === "on";
+    if (selector ? !levelSet && !level && !relayOn : !relayOn) continue;
     const started = Date.now();
     try {
-      if (selector && t.device) await executeOnDevice(t.device, { command: "turn_off" });
-      else await relay(t.entityId, false);
-      if (!known.has(t.id)) shed.push({ id: t.id, entityId: t.entityId, label: t.label, ...(level ? { level } : {}) });
-      // Saved after each one: a crash mid-sweep must not forget what is already off.
-      saveLoadshed({ ...loadLoadshed(), shed, shedAt: st.shedAt ?? new Date().toISOString() });
-      result.done.push(t.label);
-      log("shed_off", t, level ? { level } : {}, started);
+      if (selector && t.device && levelSet) await executeOnDevice(t.device, { command: "turn_off" });
+      // At Off the levels automation leaves the relay alone, so a relay still
+      // on (left on by the reboot) has to be switched off here.
+      if (!selector || (!levelSet && relayOn)) await relay(t.entityId, false);
+      if (!selector || level) {
+        if (!known.has(t.id)) shed.push({ id: t.id, entityId: t.entityId, label: t.label, ...(level ? { level } : {}) });
+        // Saved after each one: a crash mid-sweep must not forget what is already off.
+        saveLoadshed({ ...loadLoadshed(), shed, shedAt: st.shedAt ?? new Date().toISOString() });
+        result.done.push(t.label);
+      } else {
+        // Level Off and never known otherwise, but the relay was on: off for good.
+        result.done.push(`${t.label} (relay was on with its level at Off; left off)`);
+      }
+      log("shed_off", t, { ...(level ? { level } : {}), ...(remembered ? { remembered: true } : {}), relayOn }, started);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       result.failed.push(`${t.label} (${error})`);

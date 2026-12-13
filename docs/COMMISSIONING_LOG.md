@@ -3539,6 +3539,9 @@ the other seven 5th-floor zones at Off, the four 6th-floor zones at Low.
 - 168 lights and 31 climate entities available, none unavailable. 46
   switches and covers read unavailable or unknown two minutes after the
   start; 45 of them read the same just before the restart. The other,
-  `switch.lounge_alexa_do_not_disturb`, was off before.
+  `switch.lounge_alexa_do_not_disturb`, was off before; the Lounge and
+  Kitchen Alexa entities have gone unavailable and come back every few
+  minutes since the 13:56 power cut (six times before this restart), so
+  that is the Alexa integration, not this change. Not looked into.
 
 A level helper made in future must be created without an initial value.

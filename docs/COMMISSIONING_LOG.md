@@ -3379,3 +3379,34 @@ Tested by firing its action once with the condition skipped: the entry
 reloaded and all sixteen lines stayed available. Its condition has not yet
 been seen firing in a real outage. With it, the app should show the grid
 back within about three minutes of the A/C system having power.
+
+## 2026-12-13 (evening) — Load shedding on the generator
+
+Owner request, the same day the generator reading went in: while the house
+is on the generator, switch off the heavy electric heating, and put it
+back when the grid returns. `web/src/lib/loadshed.ts`, called by
+`powerwatch` on its two edges.
+
+- **Off on the generator:** every underfloor-heating zone (a level zone is
+  set to Off through its selector and its level remembered; a plain relay
+  zone is switched off), both towel rails, both water boilers
+  (`light.knx_switch_boiler_6th_floor`, `light.knx_switch_boiler_roof`),
+  and the sauna heater if it is heating.
+- **Back on the grid:** everything it switched off, floors at their
+  remembered level — only what still reads off, so a setting someone chose
+  during the outage stands. The sauna is never restarted.
+- It acts on the edges only. Something switched on by hand or by a
+  schedule during an outage is left alone.
+- What it shed is kept on the volume (`/data/loadshed.json`), and the
+  generator and grid notifications list what was switched off and on.
+- Pause it on the Automations page ("Generator — shed heavy heating") or
+  `POST /api/loadshed`. Pausing while loads are shed restores them at once.
+
+Known limits. Nobody has confirmed which of these loads the generator
+carries; the rule switches them off either way. The shed happens when the
+app confirms the generator, which after a real cut is ten minutes or more
+in (Home Assistant and the network reboot first, then three minutes of
+confirmation). A broken A/C gateway on grid power reads as the generator
+and would switch the heating and hot water off; the notification says what
+was switched off, and pausing the rule puts it back. Not yet seen in a real
+outage.

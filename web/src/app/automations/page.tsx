@@ -676,6 +676,7 @@ export default function Automations() {
       <TvFollower />
       <GymTvFollower />
       <ShowerFollower />
+      <GeneratorShed />
       <div className="section-label">Auto-off timers</div>
       <p className="h-sub" style={{ marginTop: -2 }}>
         Whenever the device turns on — from any switch, scene, or app — it turns itself off after
@@ -1381,6 +1382,59 @@ function ShowerFollower() {
         className="toggle"
         aria-pressed={st.enabled}
         aria-label={`Shower follower ${st.enabled ? "on" : "paused"}`}
+        disabled={busy || !st.canToggle}
+        onClick={toggle}
+      />
+    </div>
+    </SwipeToDelete>
+  );
+}
+
+/**
+ * Load shedding on the generator: the heavy electric heating goes off while
+ * lib/powerwatch reads "generator" and comes back with the grid. Server
+ * logic lives in lib/loadshed; this card only reads status and flips enabled.
+ */
+function GeneratorShed() {
+  const [st, setSt] = useState<{ enabled: boolean; available: boolean; canToggle: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/loadshed", { headers: appKeyHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setSt)
+      .catch(() => setSt(null));
+  }, []);
+
+  if (!st || !st.available) return null;
+
+  const toggle = () => {
+    setBusy(true);
+    fetch("/api/loadshed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...appKeyHeaders() },
+      body: JSON.stringify({ enabled: !st.enabled }),
+    })
+      .then((r) => r.json())
+      .then((out) => { if (out.ok) setSt({ ...st, enabled: out.enabled }); })
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <SwipeToDelete label="Pause" enabled={st.enabled && st.canToggle && !busy} onDelete={toggle}>
+    <div className={`dev${st.enabled ? "" : " paused"}`} style={{ alignItems: "flex-start" }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="nm">Generator — shed heavy heating</div>
+        <div className="st">
+          {st.enabled
+            ? "on the generator → underfloor heating, towel rails, water boilers and the sauna heater off · grid back → all back on as they were, except the sauna · pausing during an outage switches them back on now"
+            : "paused"}
+        </div>
+      </div>
+      <button
+        className="toggle"
+        aria-pressed={st.enabled}
+        aria-label={`Generator load shedding ${st.enabled ? "on" : "paused"}`}
         disabled={busy || !st.canToggle}
         onClick={toggle}
       />

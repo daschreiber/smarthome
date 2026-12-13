@@ -131,6 +131,21 @@ export const FRAME_VERIFY_MS = 180_000;
 export const FRAME_POLL_MS = 10_000;
 export const FRAME_REASSERT_AFTER_MS = 30_000;
 
+/**
+ * Waking is chased harder than darkening. Since Home Assistant dropped the
+ * Samsung integration's Wake-on-LAN (2026-12-11) the only wake the app has
+ * is SmartThings' cloud "switch on", and a set in deep standby may be slow
+ * to hear it: on 2026-12-13 Morning's three sends inside three minutes
+ * brought up Dining Right and the Lounge TV and left Dining Left and Middle
+ * dark all morning. An extra "on" at a set that is coming up costs nothing,
+ * so an ON sweep keeps sending — this many sends, including the first, over
+ * this window — and stops for each set the moment it reads on.
+ */
+export const FRAME_ON_ATTEMPTS = 10;
+export const FRAME_ON_VERIFY_MS = 600_000;
+/** Spacing between wake re-sends once the first few quick ones are spent. */
+export const FRAME_ON_REASSERT_AFTER_MS = 60_000;
+
 /** Which sweep owns a Frame's verdict. A newer press over the same set takes
  *  it, and the older chase lets go rather than fight the newer intent. */
 const sweepOwner = new Map<string, number>();

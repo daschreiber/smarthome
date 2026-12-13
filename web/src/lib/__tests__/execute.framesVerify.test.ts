@@ -16,7 +16,7 @@ vi.mock("../audit", () => ({ audit: vi.fn() }));
 import { callService, getStates, type HaState } from "../ha";
 import { audit } from "../audit";
 import { verifyFrameSweep } from "../execute";
-import { FRAME_POLL_MS, FRAME_VERIFY_MS, claimFrames, resetPressMemory } from "../artframes";
+import { FRAME_ON_ATTEMPTS, FRAME_ON_VERIFY_MS, FRAME_POLL_MS, FRAME_VERIFY_MS, claimFrames, resetPressMemory } from "../artframes";
 import { getDevice } from "../registry";
 
 const calls = vi.mocked(callService);
@@ -159,5 +159,31 @@ describe("verifyFrameSweep", () => {
     await run;
     expect(calls).toHaveBeenCalledTimes(2); // the sweep's own send was the first of three
     expect(audits.mock.calls[0][0]).toMatchObject({ ok: false, args: { reasserted: { den__den_tv: 2 }, unverified: { den__den_tv: "on" } } });
+  });
+  describe("a wake is chased longer than an off (Dining Left and Middle, 2026-12-13)", () => {
+    const left = () => getDevice("dining__dining_left")!;
+    const leftRead = (state: string) => [{ entity_id: left().entityId, state, attributes: {} } as unknown as HaState];
+
+    it("keeps sending the cloud wake past three sends, and stops the moment the set reads on", async () => {
+      // Dark through the first four minutes, then up.
+      let t = 0;
+      states.mockImplementation(async () => leftRead((t += FRAME_POLL_MS) > 240_000 ? "on" : "off"));
+      const run = verifyFrameSweep([left()], { command: "turn_on" }, "ha:1.1.24", claimFrames([left().id]));
+      await vi.advanceTimersByTimeAsync(FRAME_ON_VERIFY_MS + FRAME_POLL_MS);
+      await run;
+      expect(calls.mock.calls.length).toBeGreaterThan(2);
+      expect(calls.mock.calls.length).toBeLessThan(FRAME_ON_ATTEMPTS - 1);
+      for (const c of calls.mock.calls) expect(c.slice(0, 3)).toEqual(["media_player", "turn_on", { entity_id: left().wakeEntityId }]);
+      expect(audits.mock.calls[0][0]).toMatchObject({ command: "frames_turn_on_verify", ok: true });
+    });
+
+    it("gives up after the full count and says so", async () => {
+      states.mockResolvedValue(leftRead("off"));
+      const run = verifyFrameSweep([left()], { command: "turn_on" }, "ha:1.1.24", claimFrames([left().id]));
+      await vi.advanceTimersByTimeAsync(FRAME_ON_VERIFY_MS + FRAME_POLL_MS);
+      await run;
+      expect(calls).toHaveBeenCalledTimes(FRAME_ON_ATTEMPTS - 1); // the sweep's own send was the first
+      expect(audits.mock.calls[0][0]).toMatchObject({ ok: false, args: { unverified: { dining__dining_left: "off" } } });
+    });
   });
 });

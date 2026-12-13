@@ -3,6 +3,9 @@ import { bedSetLevel, bedSideForDeviceId, bedSideOff, bedSideOn } from "./eights
 import { SLOW_SERVICE_TIMEOUT_MS, callService, getStates } from "./ha";
 import {
   DUPLICATE_WINDOW_MS,
+  FRAME_ON_ATTEMPTS,
+  FRAME_ON_REASSERT_AFTER_MS,
+  FRAME_ON_VERIFY_MS,
   FRAME_POLL_MS,
   FRAME_REASSERT_AFTER_MS,
   FRAME_VERIFY_MS,
@@ -278,7 +281,13 @@ export async function verifyFrameSweep(
 ): Promise<void> {
   if (targets.length === 0) return;
   const started = Date.now();
-  const deadline = started + FRAME_VERIFY_MS;
+  // A wake is chased longer and more often than an off (lib/artframes
+  // FRAME_ON_ATTEMPTS): the first re-sends keep the usual spacing, the rest
+  // spread over the longer window.
+  const waking = cmd.command === "turn_on";
+  const maxAttempts = waking ? FRAME_ON_ATTEMPTS : TV_ATTEMPTS;
+  const spacing = (n: number) => (waking && n >= TV_ATTEMPTS ? FRAME_ON_REASSERT_AFTER_MS : FRAME_REASSERT_AFTER_MS);
+  const deadline = started + (waking ? FRAME_ON_VERIFY_MS : FRAME_VERIFY_MS);
   const attempts = new Map(targets.map((d) => [d.id, 1]));
   const lastSent = new Map(targets.map((d) => [d.id, started]));
   const lastSeen = new Map<string, string>();
@@ -305,7 +314,7 @@ export async function verifyFrameSweep(
       const viaCloud = cmd.command === "turn_off" && !(seen != null && mediaAgrees({ command: "turn_on" }, seen)) && cloudSaysOn(d, states);
       if (!viaCloud && (seen == null || seen === "unavailable" || seen === "unknown")) continue;
       const n = attempts.get(d.id)!;
-      if (n >= TV_ATTEMPTS || Date.now() - lastSent.get(d.id)! < FRAME_REASSERT_AFTER_MS) continue;
+      if (n >= maxAttempts || Date.now() - lastSent.get(d.id)! < spacing(n)) continue;
       const call = viaCloud
         ? { domain: "media_player", service: "turn_off", data: { entity_id: d.wakeEntityId! } }
         : reassertCall(d, cmd, n);

@@ -3178,3 +3178,26 @@ could not send — set it, or there is still nobody to tell.
 - [ ] The cloud environment "smarthome" (personal, one allowed host: the
   house's Nabu Casa address, no credentials) was created for the probe and
   can stay for future sessions or be deleted in Settings.
+
+## 2026-12-13 — Morning woke two of the four 6th-floor Frames; the wake is now chased for ten minutes
+
+Morning (house lights on at 07:20:37) brought up Dining Right and the
+Lounge TV at 07:21:20 and left Dining Left and Middle dark. At 07:56 both
+still read `off`, and a `turn_on` through the connector was refused as on
+2026-12-11 ("does not support action media_player.turn_on") — PR #166 with
+the cloud-wake fallback was not yet merged, so production still fails the
+first send.
+
+What woke the two that did wake is the existing read-back
+(`verifyFrameSweep`): its re-sends already go to the SmartThings wake
+entity, 30 s apart, three sends in all inside three minutes. Right and the
+Lounge TV answered the first of those. Left and Middle did not answer
+either — the two sets that in September woke on the magic packet, which
+Home Assistant no longer sends.
+
+Changed: an ON sweep now sends up to ten times over ten minutes (30 s
+apart for the first re-sends, then every minute), stopping for each set the
+moment it reads on; an off keeps its three sends in three minutes. If Left
+and Middle still stay dark after ten cloud wakes, the cloud road does not
+reach them from standby and the answer is the Wake-on-LAN integration on
+the Green (2026-12-11 entry), not more sends.

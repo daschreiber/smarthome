@@ -3201,3 +3201,47 @@ moment it reads on; an off keeps its three sends in three minutes. If Left
 and Middle still stay dark after ten cloud wakes, the cloud road does not
 reach them from standby and the answer is the Wake-on-LAN integration on
 the Green (2026-12-11 entry), not more sends.
+
+## 2026-12-13 — Seven Shelly H&T Gen3 room sensors commissioned and shown in the app
+
+Seven Shelly H&T Gen3 sensors were added to Home Assistant one at a time,
+numbered in the order they came up, and each given a room. All are on USB
+power and on DHCP.
+
+| # | Shelly id | Label ends | Room |
+| --- | --- | --- | --- |
+| 1 | `shellyhtg3-9070694e4f94` | 4E4F94 | Daniel's Study |
+| 2 | `shellyhtg3-9070695acbac` | 5ACBAC | Lounge |
+| 3 | `shellyhtg3-70af09e50d48` | E50D48 | Master Bedroom |
+| 4 | `shellyhtg3-9070695ae30c` | 5AE30C | Master Bathroom |
+| 5 | `shellyhtg3-9070695ae2e4` | 5AE2E4 | Gym |
+| 6 | `shellyhtg3-9070695b5864` | 5B5864 | Den |
+| 7 | `shellyhtg3-9070695b5064` | 5B5064 | Daniella's Study |
+
+Numbers 6 and 7 differ by one character. The id is the tail of the MAC,
+printed on the back label and the box.
+
+What we learned:
+
+- **Entity ids are not stable.** Home Assistant renames a sensor's entities
+  when the device is given an area, so the app never stores an entity id for
+  these. It finds each sensor by the Shelly id inside the entity id
+  (`…shellyhtg3_<id>_temperature`, `_humidity`, `_last_seen`).
+- **The H&T sleeps even on USB power.** It ignores incoming connections
+  between reports. A probe of every address on the LAN through the Shelly
+  config flow found none of them, sensor 1 included. Adding one means
+  pressing its button and tapping Add on the Discovered card.
+- **No static address needed.** The sensor pushes to Home Assistant; nothing
+  dials it. What matters is the Green staying on `10.0.0.69`, and its router
+  reservation is still against the wrong MAC (September entry).
+- **Area and name edits are websocket-only.** They cannot be made over the
+  REST API, so the areas were set by hand in the Home Assistant UI. The
+  devices still carry their Shelly ids as names there.
+
+In the app: `data/room_sensors.json` holds the table above. The home
+snapshot and the connector's `get_home_state` carry a `roomSensors` map,
+room → number, temperature, humidity, last seen and a stale flag (no report
+for six hours). A room card shows the sensor's reading in place of the A/C's
+own thermometer, and the room page shows temperature, humidity and the
+sensor number under the title, or says the sensor is not reporting. Display
+only: nothing is driven from these readings yet.

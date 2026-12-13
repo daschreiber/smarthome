@@ -14,7 +14,7 @@ import path from "node:path";
 const ROOT_DATA = path.join(process.cwd(), "..", "data");
 const WEB_DATA = path.join(process.cwd(), "data");
 
-const FILES = ["entity_map.json", "room_aliases.json", "vacuum_rooms.json"];
+const FILES = ["entity_map.json", "room_aliases.json", "vacuum_rooms.json", "room_sensors.json"];
 
 describe("data file copies stay in sync", () => {
   for (const file of FILES) {

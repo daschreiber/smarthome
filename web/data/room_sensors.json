@@ -1,0 +1,12 @@
+{
+  "_comment": "Shelly H&T Gen3 room sensors, numbered in the order they were commissioned (2026-12-13). `id` is the tail of the Shelly device id (its MAC); Home Assistant's entity ids are found from it, because HA renames them when a device is given an area. To move a sensor, change its room here.",
+  "sensors": [
+    { "number": 1, "id": "9070694e4f94", "room": "Daniel's Study" },
+    { "number": 2, "id": "9070695acbac", "room": "Lounge" },
+    { "number": 3, "id": "70af09e50d48", "room": "Master Bedroom" },
+    { "number": 4, "id": "9070695ae30c", "room": "Master Bathroom" },
+    { "number": 5, "id": "9070695ae2e4", "room": "Gym" },
+    { "number": 6, "id": "9070695b5864", "room": "Den" },
+    { "number": 7, "id": "9070695b5064", "room": "Daniella's Study" }
+  ]
+}

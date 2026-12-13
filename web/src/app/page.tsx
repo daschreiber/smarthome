@@ -8,6 +8,7 @@ import { canProgram as roleCanProgram } from "@/lib/permissions";
 import { appKeyHeaders } from "@/lib/appKey";
 import { errorFrom, networkError } from "@/lib/fetchError";
 import { systemSummary } from "@/lib/systemSummary";
+import { readingText, type RoomReading } from "@/lib/roomReading";
 import ClimateCard from "./ClimateCard";
 import FloorLevelCard from "./FloorLevelCard";
 import type { HeatLevel } from "@/lib/commandRules";
@@ -327,6 +328,7 @@ export default function Page() {
   const [layout, setLayout] = useState<"grid" | "plan">("grid");
   const [role, setRole] = useState<"admin" | "member" | "guest">("member");
   const [floorHeating, setFloorHeating] = useState<string[]>([]);
+  const [roomSensors, setRoomSensors] = useState<Record<string, RoomReading>>({});
   const [floorModes, setFloorModes] = useState<Record<string, FloorModeInfo>>({});
   const [musicNow, setMusicNow] = useState<MusicNow | null>(null);
   // True only when the server vouches for cover state (COVER_STATE_TRUSTED=1
@@ -414,6 +416,7 @@ export default function Page() {
         devices: UiDevice[];
         role?: "admin" | "member" | "guest";
         floorHeatingRooms?: string[];
+        roomSensors?: Record<string, RoomReading>;
         floorModes?: Record<string, FloorModeInfo>;
         coverStateTrusted?: boolean;
       };
@@ -433,6 +436,7 @@ export default function Page() {
       });
       if (out.role) setRole(out.role);
       setFloorHeating(out.floorHeatingRooms ?? []);
+      setRoomSensors(out.roomSensors ?? {});
       setFloorModes(out.floorModes ?? {});
       setCoverTrust(out.coverStateTrusted === true);
       setError(null);
@@ -901,7 +905,11 @@ export default function Page() {
                             ? "lights not responding"
                             : "all off"}
                       {r.lightsDown > 0 && r.lightsDown < r.lightsTotal ? ` · ${r.lightsDown} not responding` : ""}
-                      {r.climate?.currentTemperature != null ? ` · ${r.climate.currentTemperature}°` : ""}
+                      {/* The room's own sensor when it has one and it is
+                          reporting; otherwise what the A/C zone reads. */}
+                      {roomSensors[name] && !roomSensors[name].stale && readingText(roomSensors[name])
+                        ? ` · ${readingText(roomSensors[name])}`
+                        : r.climate?.currentTemperature != null ? ` · ${r.climate.currentTemperature}°` : ""}
                     </div>
                   </button>
                 ))}
@@ -1006,6 +1014,7 @@ export default function Page() {
       ) : (
         <RoomView
           room={view.room}
+          reading={roomSensors[view.room] ?? null}
           groups={groups}
           flash={flash}
           busy={busy}
@@ -1183,7 +1192,7 @@ const COLLAPSE_LIGHTS_AT = 4;
 const keepsOwnRow = (d: UiDevice) => /\bread/i.test(d.label) || !!d.pinned;
 
 function RoomView({
-  room, groups, flash, busy, music, send, sendSystem, favs, onFav, onCapture, coverTrust, back,
+  room, groups, flash, busy, music, send, sendSystem, favs, onFav, onCapture, coverTrust, back, reading,
 }: {
   room: string;
   groups: [string, UiDevice[]][];
@@ -1197,6 +1206,7 @@ function RoomView({
   onCapture: ((room: string, name: string, shades: "skip" | "open" | "close") => void) | null;
   coverTrust: boolean;
   back: () => void;
+  reading: RoomReading | null;
 }) {
   const [capOpen, setCapOpen] = useState(false);
   const [capName, setCapName] = useState("");
@@ -1230,6 +1240,13 @@ function RoomView({
     <>
       <button className="h-back" onClick={back}>‹ Home</button>
       <h1 className="h-title">{room}</h1>
+      {reading && (
+        <p className="h-sub">
+          {reading.stale || !readingText(reading)
+            ? `room sensor ${reading.number} not reporting`
+            : `${readingText(reading).replace("%", "% humidity")} · sensor ${reading.number}`}
+        </p>
+      )}
       {onCapture && !capOpen && (
         <p className="h-sub">
           <button

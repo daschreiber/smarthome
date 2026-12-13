@@ -3283,3 +3283,41 @@ The thresholds (8, 3, ten minutes, 45 minutes) are first guesses, not yet
 tested against a real shower. The audit log records humidity and baseline
 on every start and stop, which is what to read when tuning them. The towel
 rail is not part of the rule.
+
+## 2026-12-13 (afternoon) — Fifth outage: Core 3 moved to 10.0.0.40; repaired remotely in 13 seconds
+
+Power went out and came back; Home Assistant booted at 16:05 house time.
+Control4 came up in `setup_retry` ("Timeout connecting to Control4
+controller at 10.0.0.34"), all 146 Control4 lights and every A/C zone
+unavailable. The self-heal reload fired at 16:06 and did not take. The
+self-heal repoint never fired: `sensor.c4_ip_watch` had read `unknown`
+during the boot and would not have scanned again for twelve hours (the §7
+trap in the runbook, again).
+
+Repair, at 16:27, from a cloud session through the Nabu Casa URL with an
+admin token held by the session's proxy:
+
+1. `homeassistant.update_entity` on `sensor.c4_ip_watch` → `10.0.0.40`.
+2. `tools/c4_recover.py diagnose` → "the Core 3 moved — 10.0.0.34 -> 10.0.0.40".
+3. `tools/c4_recover.py repoint --ip 10.0.0.40 --yes` → entry loaded,
+   146/146 lights back, 13 seconds, no Home Assistant restart.
+
+Afterwards: `sensor.c4_configured_host` 10.0.0.40, drift off, all covers
+available. Eight Sleep was in `setup_error` and loaded on one reload.
+
+Still down when this was written: **CoolMaster** (`10.0.0.90`), in
+`setup_retry` with "Unexpected status line format: ['No', 'UID']" before
+and after one reload, so all 16 A/C zones are unavailable. The gateway
+answers but lists no indoor units. Not diagnosed; one reading is that the
+A/C system itself has no power (the house may be on the generator, which
+nothing here can see). Twenty media players (Samsung TVs, outdoor and
+kitchen speakers, VSSL) are also unavailable.
+
+Two things this outage adds to the list in runbook §9:
+
+- The self-heal repoint depends on a sensor that can be empty for twelve
+  hours after exactly the boot it exists for. It should refresh
+  `sensor.c4_ip_watch` itself a few minutes after start, and again before
+  giving up.
+- Nothing tells grid from generator. A sensor on a circuit the generator
+  does not back would answer it.

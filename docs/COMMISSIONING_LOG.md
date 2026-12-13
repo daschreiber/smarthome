@@ -3439,3 +3439,37 @@ and a relay still on at level Off is switched off directly.
 Still to fix in Home Assistant: why those selectors reset, and the levels
 automation should switch a relay off whenever its level is Off, not only
 on the change.
+
+## 2026-12-13 (evening) — Floor levels: stuck relays cleared, the automation fixed, and a safety net for restarts
+
+Follow-up to the entry above, with the owner at the thermostat panel.
+
+- **Rooms.** The owner's photo of the 5th-floor panel showed TH10 (Large
+  Guest Room), TH9 (Daniel's Study) and TH11 lit while the app showed all
+  three at Off. All three relays were switched off at 17:53. Settled with
+  the owner: Daniel's Study and the Guest Bathroom at Low, Large Guest Room
+  and Downstairs Toilet at Off. The Guest Bathroom had been set to Low on
+  8 December and was reset to Off by the 11 December restart with its relay
+  off, so it had been cold since. TH11 is assumed, not verified, to be the
+  relay Home Assistant calls Downstairs Toilet.
+- **Automation.** "Floor heating levels" gained a trigger (any zone relay
+  going from unavailable to on) and now also switches a relay off at level
+  Off when Home Assistant starts or a relay comes back from unavailable.
+  It still leaves a relay alone at Off otherwise.
+- **Safety net** (`web/src/lib/levelkeeper.ts`). While the house is
+  plainly on grid power the app notes every zone's level on its volume
+  (`/data/floorlevels.json`). A restart stamps every selector with the same
+  `last_changed`; a zone that reads Off, was at a level in the note, and
+  shares that stamp with at least five selectors is set back to its level,
+  and a notification inside Home Assistant says which. A floor a person
+  switches off has its own stamp and is left alone. Nothing is put back on
+  the generator. `loadshed.ts` now reads the same note.
+
+Known gap: a floor switched off by hand during an outage, followed by a
+restart when the grid returns, would be put back to its earlier level.
+
+Still open: why the nine 5th-floor selectors reset at all. Unconfirmed
+guess: they were created with an initial value of Off ("the other eight
+start at Off", 2026-12-08), which Home Assistant re-applies at boot.
+Checking needs the websocket API (`input_select/list`, `input_select/update`).
+The safety net has not yet seen a real restart.

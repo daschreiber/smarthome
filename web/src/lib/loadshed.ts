@@ -8,6 +8,7 @@ import { levelEntityId, levelFromState } from "./floorLevel";
 import type { HeatLevel } from "./commandRules";
 import { registry, type Device } from "./registry";
 import { saunaConfigured, saunaStatus, saunaStop } from "./sauna";
+import { rememberedLevels } from "./levelkeeper";
 
 /**
  * Load shedding on the generator (owner request, 2026-12-13).
@@ -50,31 +51,10 @@ export interface LoadshedState {
   /** What is switched off right now because of the generator; null = nothing. */
   shed: ShedItem[] | null;
   shedAt: string | null;
-  /**
-   * Each level zone's level as last seen on grid power, by device id.
-   * Home Assistant restarts when the power fails, and some of its level
-   * selectors come back at Off (seen 2026-12-11 and 2026-12-13 on the 5th
-   * floor), so by the time the generator is confirmed the house has already
-   * forgotten what was on. This is the app's own memory of it.
-   */
-  levels?: Record<string, HeatLevel>;
 }
 
 const DEFAULT_STATE: LoadshedState = { enabled: true, shed: null, shedAt: null };
 
-/** Called while the house is plainly on grid power: note each zone's level. */
-export function rememberLevels(states: HaState[]): void {
-  const by = new Map(states.map((s) => [s.entity_id, s.state]));
-  const levels: Record<string, HeatLevel> = {};
-  for (const d of registry().devices) {
-    const selector = d.category === "floor_heating" ? levelEntityId(d) : null;
-    const level = selector ? levelFromState(by.get(selector)) : null;
-    if (level) levels[d.id] = level;
-  }
-  if (Object.keys(levels).length === 0) return; // selectors unreadable: keep what we have
-  const st = loadLoadshed();
-  if (JSON.stringify(st.levels ?? {}) !== JSON.stringify(levels)) saveLoadshed({ ...st, levels });
-}
 
 function storePath(): string {
   if (process.env.LOADSHED_PATH) return process.env.LOADSHED_PATH;
@@ -137,13 +117,16 @@ export async function shedLoads(states: HaState[]): Promise<ShedResult> {
   // An outage inside an outage (the reading flapped): keep what is remembered.
   const shed: ShedItem[] = st.shed ? [...st.shed] : [];
   const known = new Set(shed.map((i) => i.id));
+  // The app's own note of the levels: the reboot that comes with an outage
+  // can have reset the selectors before the generator is confirmed.
+  const noted = rememberedLevels();
 
   for (const t of shedTargets()) {
     const selector = t.device ? levelEntityId(t.device) : null;
     const current = selector ? levelFromState(by.get(selector)) : null;
     // A selector Home Assistant reset to Off when it rebooted for the outage:
     // the level to come back to is the one last seen on grid power.
-    const remembered = selector && current === "off" ? st.levels?.[t.id] : undefined;
+    const remembered = selector && current === "off" ? noted[t.id] : undefined;
     const level = current && current !== "off" ? current : remembered && remembered !== "off" ? remembered : null;
     const levelSet = current != null && current !== "off";
     const relayOn = by.get(t.entityId) === "on";

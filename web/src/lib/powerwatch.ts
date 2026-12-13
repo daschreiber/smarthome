@@ -4,7 +4,8 @@ import { readJsonFile, writeJsonFile } from "./store";
 import { audit } from "./audit";
 import { callService, getStates, type HaState } from "./ha";
 import { notifyAdmins } from "./hawatch";
-import { rememberLevels, restoreLoads, shedLoads, shedSummary, type ShedResult } from "./loadshed";
+import { restoreLoads, shedLoads, shedSummary, type ShedResult } from "./loadshed";
+import { keepLevels } from "./levelkeeper";
 
 /**
  * Grid or generator?
@@ -117,6 +118,8 @@ export interface PowerwatchDeps {
   /** Heavy heating off on the way down, back on the way up (lib/loadshed). */
   shed: (states: HaState[]) => Promise<ShedResult>;
   restore: (states: HaState[]) => Promise<ShedResult>;
+  /** Floor levels kept through a restart (lib/levelkeeper). */
+  keep: (states: HaState[]) => Promise<unknown>;
   now: () => number;
 }
 
@@ -127,6 +130,7 @@ const defaultDeps: PowerwatchDeps = {
     callService("persistent_notification", "create", { title, message, notification_id: "smarthome_power_source" }),
   shed: shedLoads,
   restore: restoreLoads,
+  keep: keepLevels,
   now: Date.now,
 };
 
@@ -152,13 +156,14 @@ export async function tickPowerwatch(deps: PowerwatchDeps = defaultDeps): Promis
     const now = deps.now();
     const { changedTo, next } = evaluatePower(seen, st, now);
     if (next !== st) savePowerwatch(next);
-    // Plainly on grid power, nothing in doubt: note the floor levels, so an
-    // outage that reboots Home Assistant cannot make the house forget them.
-    if (seen === "grid" && next.source === "grid" && !next.pending && deps === defaultDeps) {
+    // Plainly on grid power, nothing in doubt, and no change being handled
+    // this tick: put back any floor level a restart reset, and note the rest
+    // (lib/levelkeeper). On the generator the floors belong to lib/loadshed.
+    if (!changedTo && seen === "grid" && next.source === "grid" && !next.pending) {
       try {
-        rememberLevels(states);
+        await deps.keep(states);
       } catch (err) {
-        console.error("[powerwatch] could not note floor levels:", err);
+        console.error("[powerwatch] levelkeeper failed:", err);
       }
     }
     if (!changedTo) return;

@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BOILER_ENTITIES, loadLoadshed, rememberLevels, restoreLoads, saveLoadshed, shedLoads, shedSummary, shedTargets } from "../loadshed";
+import { BOILER_ENTITIES, loadLoadshed, restoreLoads, saveLoadshed, shedLoads, shedSummary, shedTargets } from "../loadshed";
+import { rememberedLevels } from "../levelkeeper";
 import { levelEntityId } from "../floorLevel";
 import { callService } from "../ha";
 import { executeOnDevice } from "../execute";
@@ -11,6 +12,7 @@ import { saunaConfigured, saunaStatus, saunaStop } from "../sauna";
 vi.mock("../ha", () => ({ getState: vi.fn(), getStates: vi.fn(), callService: vi.fn() }));
 vi.mock("../execute", () => ({ executeOnDevice: vi.fn() }));
 vi.mock("../audit", () => ({ audit: vi.fn() }));
+vi.mock("../levelkeeper", () => ({ rememberedLevels: vi.fn(() => ({})) }));
 vi.mock("../sauna", () => ({ saunaConfigured: vi.fn(), saunaStatus: vi.fn(), saunaStop: vi.fn() }));
 
 /**
@@ -32,6 +34,7 @@ beforeEach(() => {
   vi.mocked(saunaConfigured).mockReturnValue(false);
   vi.mocked(saunaStatus).mockReset();
   vi.mocked(saunaStop).mockReset();
+  vi.mocked(rememberedLevels).mockReturnValue({});
 });
 
 describe("the map", () => {
@@ -89,7 +92,7 @@ describe("shedLoads", () => {
 
 describe("a Home Assistant reboot that reset the levels (2026-12-13)", () => {
   it("sheds a zone whose selector reads Off but was Low on grid power, switches its stuck relay off, and restores Low", async () => {
-    rememberLevels([s(selector, "Low")]);
+    vi.mocked(rememberedLevels).mockReturnValue({ [levelZone.id]: "low" });
     const r = await shedLoads([s(selector, "Off"), s(levelZone.entityId, "on")]);
     expect(r.done).toEqual([levelZone.label]);
     expect(executeOnDevice).not.toHaveBeenCalled();
@@ -104,12 +107,6 @@ describe("a Home Assistant reboot that reset the levels (2026-12-13)", () => {
     const r = await shedLoads([s(selector, "Off"), s(levelZone.entityId, "on")]);
     expect(r.done[0]).toMatch(/relay was on with its level at Off/);
     expect(loadLoadshed().shed ?? []).toHaveLength(0);
-  });
-
-  it("unreadable selectors do not wipe the memory", () => {
-    rememberLevels([s(selector, "High")]);
-    rememberLevels([s(selector, "unavailable")]);
-    expect(loadLoadshed().levels?.[levelZone.id]).toBe("high");
   });
 });
 

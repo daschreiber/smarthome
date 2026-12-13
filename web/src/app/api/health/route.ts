@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { haHealth } from "@/lib/ha";
+import { haWatchState } from "@/lib/hawatch";
 import { registry } from "@/lib/registry";
 import { authenticate } from "@/lib/auth";
 import { saunaConfigured, saunaStatus } from "@/lib/sauna";
@@ -47,9 +48,19 @@ export async function GET(req: NextRequest) {
       whiteNoise = { configured: true, ok: false, message: err instanceof Error ? err.message : String(err) };
     }
   }
+  // The watcher's view of the link over time: how long the house has been
+  // unreachable, and whether the admins were told (lib/hawatch).
+  const w = haWatchState();
+  const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
   return NextResponse.json({
     app: "ok",
-    homeAssistant: ha,
+    homeAssistant: {
+      ...ha,
+      downSince: iso(w.downSince),
+      alertedAt: iso(w.alertedAt),
+      lastOkAt: iso(w.lastOkAt),
+      lastError: w.lastError,
+    },
     sauna,
     whiteNoise,
     devices: registry().devices.length,

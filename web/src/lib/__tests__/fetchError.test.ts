@@ -65,6 +65,15 @@ describe("networkError", () => {
     );
   });
 
+  it("explains a body that would not parse instead of quoting Safari", () => {
+    // What `res.json()` throws in Safari over an HTML error page: the exact
+    // banner the Home view showed on 2026-12-11.
+    const safari = new SyntaxError("The string did not match the expected pattern.");
+    expect(networkError(safari, "x")).toBe("the house server didn't answer properly — try again in a moment");
+    const chrome = new SyntaxError("Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON");
+    expect(networkError(chrome, "x")).toBe("the house server didn't answer properly — try again in a moment");
+  });
+
   it("passes a real server message through", () => {
     expect(networkError(new Error("no Spotify endpoint mapped for Gym"), "play failed")).toBe(
       "no Spotify endpoint mapped for Gym",

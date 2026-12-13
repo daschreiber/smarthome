@@ -20,7 +20,7 @@ import { commandEntityIds, deviceUnreachable } from "@/lib/reachability";
 import { levelEntityId, levelExpectedStates } from "@/lib/floorLevel";
 import { saunaSetTemperature, saunaStart, saunaStatus, saunaStop } from "@/lib/sauna";
 import { noiseStatusFresh, noiseTurnOff, noiseTurnOn, setNoiseVolume } from "@/lib/whitenoise";
-import { executeOnDevice, followArtFrames } from "@/lib/execute";
+import { executeOnDevice, followArtFrames, unsupportedByHa } from "@/lib/execute";
 
 /**
  * Command execution flow per IMPLEMENTATION_SPEC §9:
@@ -335,7 +335,18 @@ export async function POST(
     // for HA's answer instead of being aborted and logged as a failure the
     // screen then disproves.
     const sendOpts = policy?.sendTimeoutMs ? { timeoutMs: policy.sendTimeoutMs } : {};
-    await callService(call.domain, call.service, call.data, sendOpts);
+    try {
+      await callService(call.domain, call.service, call.data, sendOpts);
+    } catch (err) {
+      // A Frame whose own entity refuses turn_on (HA dropped the Samsung
+      // integration's Wake-on-LAN, 2026-12-11) wakes through its cloud
+      // entity instead — the same road the re-assert loop below escalates
+      // to (lib/knxLights reassertCall), taken first because there is no
+      // longer a local first.
+      if (!(cmd.command === "turn_on" && device.kind === "media_player" && device.wakeEntityId && unsupportedByHa(err))) throw err;
+      console.warn(`[command] ${device.id}: HA refuses turn_on on ${device.entityId}; waking via ${device.wakeEntityId}`);
+      await callService("media_player", "turn_on", { entity_id: device.wakeEntityId }, sendOpts);
+    }
     // A press of the Night or Morning scene switch takes the picture Frames
     // with it (lib/artframes) — in the background, the press itself has
     // already been accepted.

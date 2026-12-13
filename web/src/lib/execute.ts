@@ -3,6 +3,9 @@ import { bedSetLevel, bedSideForDeviceId, bedSideOff, bedSideOn } from "./eights
 import { SLOW_SERVICE_TIMEOUT_MS, callService, getStates } from "./ha";
 import {
   DUPLICATE_WINDOW_MS,
+  FRAME_ON_ATTEMPTS,
+  FRAME_ON_REASSERT_AFTER_MS,
+  FRAME_ON_VERIFY_MS,
   FRAME_POLL_MS,
   FRAME_REASSERT_AFTER_MS,
   FRAME_VERIFY_MS,
@@ -82,17 +85,37 @@ export async function executeOnDevice(device: Device, cmd: Command): Promise<voi
   // A Frame's off is a held power key inside HA's handler — let HA answer
   // (lib/ha SLOW_SERVICE_TIMEOUT_MS) instead of aborting at 5s.
   const opts = device.retryPower ? { timeoutMs: SLOW_SERVICE_TIMEOUT_MS } : {};
-  await callService(call.domain, call.service, call.data, opts);
+  const cloudWake = cmd.command === "turn_on" && device.kind === "media_player" && !!device.wakeEntityId;
+  try {
+    await callService(call.domain, call.service, call.data, opts);
+  } catch (err) {
+    // Home Assistant's Samsung TV integration no longer wakes a set itself:
+    // its built-in Wake-on-LAN was removed (core 2026.10+), and since the
+    // 2026-12-11 core update turn_on on the Frames' own entities is refused
+    // outright — "does not support action media_player.turn_on". Before
+    // that refusal the local packet was the first wake and the cloud the
+    // second; now the cloud wake is the only one, so a refused local send
+    // falls through to it instead of failing the command (Day mode on the
+    // wall lit the rooms and left every Frame dark, COMMISSIONING_LOG).
+    if (!(cloudWake && unsupportedByHa(err))) throw err;
+    console.warn(`[execute] ${device.id}: HA refuses turn_on on ${device.entityId}; waking via ${device.wakeEntityId}`);
+  }
   // No read-back on this path (scenes, automations, the assistant), so a
   // TV whose Wake-on-LAN packet may be ignored gets its cloud wake in the
   // same breath rather than as an escalation: the interactive route
   // re-asserts and escalates (lib/knxLights), this path sends both. A
   // second "on" at a set that is already coming up costs nothing.
-  if (cmd.command === "turn_on" && device.kind === "media_player" && device.wakeEntityId) {
-    await callService("media_player", "turn_on", { entity_id: device.wakeEntityId }, opts).catch((err) => {
+  if (cloudWake) {
+    await callService("media_player", "turn_on", { entity_id: device.wakeEntityId! }, opts).catch((err) => {
       console.warn(`[execute] ${device.id}: cloud wake via ${device.wakeEntityId} failed:`, err);
     });
   }
+}
+
+/** HA's answer when an entity lacks the feature behind an action: HTTP 400,
+ *  "Entity media_player.x does not support action media_player.turn_on". */
+export function unsupportedByHa(err: unknown): boolean {
+  return err instanceof Error && /does not support (action|service)/i.test(err.message);
 }
 
 /**
@@ -258,7 +281,13 @@ export async function verifyFrameSweep(
 ): Promise<void> {
   if (targets.length === 0) return;
   const started = Date.now();
-  const deadline = started + FRAME_VERIFY_MS;
+  // A wake is chased longer and more often than an off (lib/artframes
+  // FRAME_ON_ATTEMPTS): the first re-sends keep the usual spacing, the rest
+  // spread over the longer window.
+  const waking = cmd.command === "turn_on";
+  const maxAttempts = waking ? FRAME_ON_ATTEMPTS : TV_ATTEMPTS;
+  const spacing = (n: number) => (waking && n >= TV_ATTEMPTS ? FRAME_ON_REASSERT_AFTER_MS : FRAME_REASSERT_AFTER_MS);
+  const deadline = started + (waking ? FRAME_ON_VERIFY_MS : FRAME_VERIFY_MS);
   const attempts = new Map(targets.map((d) => [d.id, 1]));
   const lastSent = new Map(targets.map((d) => [d.id, started]));
   const lastSeen = new Map<string, string>();
@@ -285,7 +314,7 @@ export async function verifyFrameSweep(
       const viaCloud = cmd.command === "turn_off" && !(seen != null && mediaAgrees({ command: "turn_on" }, seen)) && cloudSaysOn(d, states);
       if (!viaCloud && (seen == null || seen === "unavailable" || seen === "unknown")) continue;
       const n = attempts.get(d.id)!;
-      if (n >= TV_ATTEMPTS || Date.now() - lastSent.get(d.id)! < FRAME_REASSERT_AFTER_MS) continue;
+      if (n >= maxAttempts || Date.now() - lastSent.get(d.id)! < spacing(n)) continue;
       const call = viaCloud
         ? { domain: "media_player", service: "turn_off", data: { entity_id: d.wakeEntityId! } }
         : reassertCall(d, cmd, n);

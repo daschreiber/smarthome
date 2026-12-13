@@ -47,13 +47,24 @@ export async function errorFrom(res: Response, fallback: string): Promise<string
 }
 
 /**
- * The same guard for a fetch that never reached the server. A dropped
+ * The same guard for a fetch that never produced a usable answer. A dropped
  * connection or an offline phone must read as such, not as whatever
- * low-level string the browser attached to the rejection.
+ * low-level string the browser attached to the rejection — and so must a
+ * body that `res.json()` could not parse. The second case is the one that
+ * reached the home page on 2026-12-11: with Home Assistant unreachable the
+ * snapshot hung, Railway's edge answered with its own HTML page, and the
+ * refresh path showed Safari's "The string did not match the expected
+ * pattern" as the reason, over an all-off house (COMMISSIONING_LOG).
  */
 export function networkError(err: unknown, fallback: string): string {
   if (err instanceof Error && /NetworkError|Load failed|Failed to fetch|network/i.test(err.message)) {
     return "no connection to the house server";
+  }
+  if (
+    err instanceof SyntaxError ||
+    (err instanceof Error && /JSON|expected pattern|Unexpected token|Unexpected end/i.test(err.message))
+  ) {
+    return "the house server didn't answer properly — try again in a moment";
   }
   return err instanceof Error && err.message ? err.message : fallback;
 }

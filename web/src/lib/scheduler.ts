@@ -7,6 +7,7 @@ import { executeAction, executeOnDevice, stepHoldLights } from "./execute";
 import { dueTimers, listTimers } from "./timers";
 import { tickSaunawatch } from "./saunawatch";
 import { tickGymwatch } from "./gymwatch";
+import { tickSteamwatch } from "./steamwatch";
 import { tickLiftwatch } from "./liftwatch";
 import { loadSleepwatch, tickSleepwatch } from "./sleepwatch";
 import { getStates } from "./ha";
@@ -134,6 +135,11 @@ export async function tick(): Promise<void> {
     await tickGymwatch();
   } catch (err) {
     console.error("[scheduler] gymwatch tick failed:", err);
+  }
+  try {
+    await tickSteamwatch();
+  } catch (err) {
+    console.error("[scheduler] steamwatch tick failed:", err);
   }
   // Last, and alone: is the house there at all? Fifteen minutes of "no"
   // becomes one email (lib/hawatch) — the 2026-12-11 morning nobody heard

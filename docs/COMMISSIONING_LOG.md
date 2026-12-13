@@ -3473,3 +3473,26 @@ guess: they were created with an initial value of Off ("the other eight
 start at Off", 2026-12-08), which Home Assistant re-applies at boot.
 Checking needs the websocket API (`input_select/list`, `input_select/update`).
 The safety net has not yet seen a real restart.
+
+## 2026-12-13 (night) — Floor levels: the reset is confirmed, the fix is not yet made
+
+Read from the selectors' history over REST (8 to 13 December):
+
+- All nine 5th-floor selectors were written as Off at every Home Assistant
+  start: 2026-12-11 06:42:46 UTC, 2026-12-13 13:56:00 and 14:05:15. The
+  four 6th-floor selectors kept their level at each of the three.
+- Daniel's Study was not an exception. It was reset on the 11th like the
+  rest and was set to Low again by hand on the 12th at 15:18 UTC.
+- The 11 December restart wiped six rooms that had been at Low: Daniel's
+  Study, Daniella's Study, Den, Downstairs Toilet, Guest Bathroom, Large
+  Guest Room and Medium Guest Room (seven with the study).
+- All thirteen are storage helpers (`editable: true`), none in YAML.
+
+This is what an `initial: Off` on the nine would do: Home Assistant applies
+an initial value at every start and skips restoring the last state. The
+stored config itself was not read, because `input_select/list` and
+`input_select/update` are websocket-only and the cloud session's token is
+injected into HTTP headers, which the websocket does not use. The fix
+(clear `initial` on the nine, then one restart to prove it) needs a session
+on the house network with an admin token. Until then
+`web/src/lib/levelkeeper.ts` puts a reset floor back.

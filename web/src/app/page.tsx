@@ -329,6 +329,7 @@ export default function Page() {
   const [role, setRole] = useState<"admin" | "member" | "guest">("member");
   const [floorHeating, setFloorHeating] = useState<string[]>([]);
   const [roomSensors, setRoomSensors] = useState<Record<string, RoomReading>>({});
+  const [power, setPower] = useState<{ source: "grid" | "generator" | null; since: string | null } | null>(null);
   const [floorModes, setFloorModes] = useState<Record<string, FloorModeInfo>>({});
   const [musicNow, setMusicNow] = useState<MusicNow | null>(null);
   // True only when the server vouches for cover state (COVER_STATE_TRUSTED=1
@@ -417,6 +418,7 @@ export default function Page() {
         role?: "admin" | "member" | "guest";
         floorHeatingRooms?: string[];
         roomSensors?: Record<string, RoomReading>;
+        power?: { source: "grid" | "generator" | null; since: string | null };
         floorModes?: Record<string, FloorModeInfo>;
         coverStateTrusted?: boolean;
       };
@@ -437,6 +439,7 @@ export default function Page() {
       if (out.role) setRole(out.role);
       setFloorHeating(out.floorHeatingRooms ?? []);
       setRoomSensors(out.roomSensors ?? {});
+      setPower(out.power ?? null);
       setFloorModes(out.floorModes ?? {});
       setCoverTrust(out.coverStateTrusted === true);
       setError(null);
@@ -779,6 +782,15 @@ export default function Page() {
 
           {error && <div className="error-banner">{error}</div>}
           {outageNotice && <div className="notice-banner">{outageNotice}</div>}
+          {power?.source === "generator" && (
+            <div className="notice-banner">
+              Probably running on the generator
+              {power.since
+                ? ` since ${new Date(power.since).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                : ""}{" "}
+              — the air conditioning has no power, so A/C controls won&apos;t do anything until the grid is back.
+            </div>
+          )}
 
           {favDevices.length > 0 && (
             <>

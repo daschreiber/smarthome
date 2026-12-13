@@ -125,19 +125,20 @@ export async function tickHaWatch(deps: HaWatchDeps = defaultDeps): Promise<void
   await deps.notify(`Home: the app can't reach the house (${minutes} min)`, text).catch(logNotifyFailure);
 }
 
-async function notifyAdmins(subject: string, text: string): Promise<void> {
+/** One email to every admin. Shared with lib/powerwatch; `tag` names the caller in the logs. */
+export async function notifyAdmins(subject: string, text: string, tag = "hawatch"): Promise<void> {
   const to = listUsers().filter((u) => u.role === "admin").map((u) => u.email);
   if (to.length === 0) {
-    console.error(`[hawatch] no admin users to alert; ${subject}`);
+    console.error(`[${tag}] no admin users to alert; ${subject}`);
     return;
   }
   if (!emailConfigured()) {
     // The one line that will be there when someone finally reads the logs.
-    console.error(`[hawatch] RESEND_API_KEY not set — cannot email ${to.join(", ")}: ${subject}`);
+    console.error(`[${tag}] RESEND_API_KEY not set — cannot email ${to.join(", ")}: ${subject}`);
     return;
   }
   const sent = await sendEmail(to, subject, text);
-  if (!sent) console.error(`[hawatch] alert email failed: ${subject}`);
+  if (!sent) console.error(`[${tag}] alert email failed: ${subject}`);
 }
 
 function logNotifyFailure(err: unknown): void {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { haHealth } from "@/lib/ha";
 import { haWatchState } from "@/lib/hawatch";
+import { powerStatus } from "@/lib/powerwatch";
 import { registry } from "@/lib/registry";
 import { authenticate } from "@/lib/auth";
 import { saunaConfigured, saunaStatus } from "@/lib/sauna";
@@ -61,6 +62,7 @@ export async function GET(req: NextRequest) {
       lastOkAt: iso(w.lastOkAt),
       lastError: w.lastError,
     },
+    power: powerStatus(),
     sauna,
     whiteNoise,
     devices: registry().devices.length,

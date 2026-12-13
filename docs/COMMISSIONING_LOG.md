@@ -3321,3 +3321,35 @@ Two things this outage adds to the list in runbook §9:
   giving up.
 - Nothing tells grid from generator. A sensor on a circuit the generator
   does not back would answer it.
+
+## 2026-12-13 (evening) — Grid or generator: read from the A/C gateway
+
+The house's generator carries most circuits but not the air conditioning.
+Nothing measures the supply. During this afternoon's outage, with the
+house confirmed on the generator, the only thing down that had been up on
+grid power was the A/C: the CoolMaster gateway (`10.0.0.90`) answered but
+listed no indoor units ("No UID"), so all sixteen of its lines
+(`climate.l1_101` … `climate.l1_202`) were unavailable, from 15:56 house
+time. Lights, shades, floor heating and the room sensors were all up. The
+Control4 thermostats behind the app's A/C cards
+(`climate.ac_heating_a_c_*`) kept reading normally, so the cards looked
+healthy while their commands could do nothing.
+
+The owner took that as the fingerprint. `web/src/lib/powerwatch.ts` reads
+it on the scheduler tick:
+
+- every CoolMaster line unavailable → generator; any line readable → grid;
+  no lines at all, or Home Assistant unreachable → unknown, hold.
+- Generator must hold three minutes before it counts (a Home Assistant
+  restart on grid power also blanks the lines briefly); grid, one minute.
+- One email to the admins and one Home Assistant notification per change.
+- The home page shows "Probably running on the generator since HH:MM" and
+  says the A/C controls will not do anything. `/api/health` and the
+  connector's `get_home_state` report `power.source` and `power.since`.
+
+It is an inference from one outage. A CoolMaster fault on grid power reads
+the same, which is why the wording says "probably". The owner notes the
+generator itself starts within seconds; the nine minutes between the A/C
+dropping (15:56) and Home Assistant's boot (16:05) is the gateways and
+Wi-Fi coming back. The app's own A/C entities do not show the outage;
+greying out the A/C cards while on the generator is not built.

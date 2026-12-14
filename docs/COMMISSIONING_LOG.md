@@ -3496,3 +3496,52 @@ injected into HTTP headers, which the websocket does not use. The fix
 (clear `initial` on the nine, then one restart to prove it) needs a session
 on the house network with an admin token. Until then
 `web/src/lib/levelkeeper.ts` puts a reset floor back.
+
+## 2026-12-13 (night) — Floor levels: the cause was `initial: Off` on the nine 5th-floor helpers; cleared and proven by a restart
+
+Done from the dev Mac on the house LAN, over the websocket API, with the
+owner's go-ahead for the change and for the restart.
+
+**Cause.** The nine 5th-floor selectors were created with an initial value
+of Off. Home Assistant applies an initial value at every start and only
+restores the last state when there is none.
+
+**Evidence.**
+
+- `input_select/list` (Home Assistant 2026.12.2) returned 13 helpers, the
+  13 floor levels. The nine 5th-floor ones each carried `"initial": "Off"`;
+  the four 6th-floor ones had no `initial`. All 13 are storage helpers,
+  none in YAML.
+- History, 8 to 13 December: every 5th-floor selector that was at Low went
+  to Off at 2026-12-11 06:42:46 UTC, and Daniel's Study (set back to Low by
+  hand on the 12th at 15:18) again at 2026-12-13 13:56:00. The four
+  6th-floor selectors have no row at either moment.
+
+**Change.** `input_select/update` on each of the nine, sending its stored
+name, options and icon and no `initial`. On this version an update replaces
+the stored item, so a field left out is dropped (`_update_data` in
+`input_select`; confirmed on the Gym helper before the other eight).
+Afterwards none of the 13 has an `initial`, and id, name, options and icon
+are otherwise identical. No helper was deleted or recreated, nothing under
+`.storage` was edited by hand, and no automation was touched. All 13 levels
+read the same before and after: Daniel's Study and Guest Bathroom at Low,
+the other seven 5th-floor zones at Off, the four 6th-floor zones at Low.
+
+**Restart.** `homeassistant.restart` requested at 16:15:13 UTC; down at
+16:15:44, answering again at 16:16:05.
+
+- Each of the 13 selectors has one new history row at 16:16:16 with the
+  level it had before. Daniel's Study and Guest Bathroom came back as Low
+  with no Off row, so the safety net (`levelkeeper.ts`) had nothing to put
+  back.
+- No `smarthome_floor_levels` notification; no persistent notifications at
+  all.
+- 168 lights and 31 climate entities available, none unavailable. 46
+  switches and covers read unavailable or unknown two minutes after the
+  start; 45 of them read the same just before the restart. The other,
+  `switch.lounge_alexa_do_not_disturb`, was off before; the Lounge and
+  Kitchen Alexa entities have gone unavailable and come back every few
+  minutes since the 13:56 power cut (six times before this restart), so
+  that is the Alexa integration, not this change. Not looked into.
+
+A level helper made in future must be created without an initial value.

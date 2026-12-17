@@ -3545,3 +3545,21 @@ the other seven 5th-floor zones at Off, the four 6th-floor zones at Low.
   that is the Alexa integration, not this change. Not looked into.
 
 A level helper made in future must be created without an initial value.
+
+## 2026-12-17 — Shower follower retuned after its first three days
+
+From the Master Bathroom sensor and the vent and mirror history, 13 to 16
+December:
+
+- The follower fired on all three evenings (13th 17:25, 14th 18:02, 15th
+  20:51 house time) at 59 to 63 % humidity. Each time the vent ran to the
+  45-minute limit: the room took two to four hours to come back within 3
+  points of normal, so "air cleared" never ended a run.
+- It missed a short morning shower on the 14th (60 % at 10:16, back to 55 %
+  four minutes later) and fired 22 minutes late on the 15th (53.3 % at
+  20:29, a rise of about 6, then 58.8 % at 20:51).
+- The mirror went off 25 minutes after each start. That is not this rule
+  and has not been traced.
+
+Changed in `web/src/lib/steamwatch.ts`: `START_RISE` 8 to 6 points and
+`MAX_RUN_MS` 45 to 90 minutes. Not yet seen against a real shower.

@@ -39,13 +39,13 @@ export const MIRROR_ENTITY = "light.knx_switch_master_bathroom_mirror";
 export const VENT_ENTITY = "light.knx_switch_master_bathroom_vent";
 
 /** Points of relative humidity above the baseline that mean "someone is showering". */
-export const START_RISE = 8;
+export const START_RISE = 6;
 /** Back within this many points of the baseline: the air has cleared. */
 export const END_RISE = 3;
 /** A report older than this cannot start anything. */
 export const FRESH_MS = 10 * 60_000;
 /** The longest one shower may keep the vent and mirror on. */
-export const MAX_RUN_MS = 45 * 60_000;
+export const MAX_RUN_MS = 90 * 60_000;
 /** After a time-limit stop, if the air never clears, the current level is the new normal. */
 export const SPENT_RESET_MS = 3 * 60 * 60_000;
 /** How far one new report pulls the baseline towards itself. */

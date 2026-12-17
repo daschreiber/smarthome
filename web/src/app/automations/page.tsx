@@ -1374,7 +1374,7 @@ function ShowerFollower() {
         <div className="nm">Shower follower — Master Bathroom</div>
         <div className="st">
           {st.enabled
-            ? "humidity jumps → vent and mirror defog on · air back to normal → off (only what it switched on) · 45 minutes at most · switching them yourself is left alone"
+            ? "humidity jumps → vent and mirror defog on · air back to normal → off (only what it switched on) · 90 minutes at most · switching them yourself is left alone"
             : "paused"}
         </div>
       </div>

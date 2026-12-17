@@ -3563,3 +3563,28 @@ December:
 
 Changed in `web/src/lib/steamwatch.ts`: `START_RISE` 8 to 6 points and
 `MAX_RUN_MS` 45 to 90 minutes. Not yet seen against a real shower.
+
+## 2026-12-17 — The Sauna room's A/C is retired
+
+Owner: the Sauna room's A/C "isn't working and won't ever". Remove
+whatever switches it on with the sauna or the Pre-workout routine, and
+switch it off whenever it is switched on.
+
+- **Removed:** the sauna follower of 2026-07-26 (`lib/saunawatch`, its
+  route, its card on the Automations page, `SAUNAWATCH_PATH`). The sauna
+  starting or stopping no longer touches any A/C.
+- **Retired devices** (`web/src/lib/retired.ts`): a short list, today
+  `climate.ac_heating_a_c_sauna` (CoolMaster unit L1.103).
+  `executeOnDevice` drops every command for a retired device except
+  `turn_off`, quietly, so a scene or automation that still names it runs
+  clean for the rest. Scene capture skips it.
+- **Watcher** (`web/src/lib/retiredwatch.ts`), on the 30 s tick: if the
+  thermostat or the unit reads anything but off, it sends off, audited as
+  `retired_off`; at most one command per ten minutes while it still reads
+  on. On its first tick it also deletes the device's steps from every
+  stored scene, which is how Pre-workout loses its Sauna A/C step.
+- No pause switch: un-retiring is a code change.
+
+The unit read `cool` in Home Assistant from 07:00 house time today, before
+this change. The device still shows in the app; switching it on there is
+undone within about half a minute.

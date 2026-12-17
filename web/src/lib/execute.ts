@@ -1,4 +1,5 @@
 import { CommandSchema, assertCommandAllowed, buildServiceCall, type Command } from "./commands";
+import { isRetired } from "./retired";
 import { bedSetLevel, bedSideForDeviceId, bedSideOff, bedSideOn } from "./eightsleep";
 import { SLOW_SERVICE_TIMEOUT_MS, callService, getStates } from "./ha";
 import {
@@ -37,6 +38,13 @@ import type { Action, Step } from "./automations";
  */
 
 export async function executeOnDevice(device: Device, cmd: Command): Promise<void> {
+  // A retired device (lib/retired) is broken for good: nothing switches it
+  // on. Dropped quietly, not thrown, so a scene or automation that still
+  // names it runs clean for everything else.
+  if (isRetired(device) && cmd.command !== "turn_off") {
+    console.log(`[execute] ${device.id} is retired: ${cmd.command} dropped`);
+    return;
+  }
   // Door locks are interactive-only (Phase F security tier): never driven by
   // scenes, automations, or the assistant — all of which execute through
   // here. The command route calls buildServiceCall directly after its role /

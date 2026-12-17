@@ -172,12 +172,6 @@ Auto-off timers (lights + underfloor heating; keep working in Away).
 POST `action`: `create` `{ deviceId, afterMinutes }`, `toggle`, `delete`
 (ownership). All return `{ timers[] }`.
 
-### `GET | POST /api/saunawatch`
-Sauna follower (room A/C mirrors the sauna's power edges). GET:
-`{ enabled, available, acTemp, acFan, acZones, canToggle }`. POST
-(canProgram): `{ enabled }` — re-enabling resets the baseline so it never
-acts on a stale edge.
-
 ### `GET | POST /api/gymwatch`
 Gym TV follower (the Gym TV mirrors the gym lights' on/off edges: lights on
 → TV on; lights off → TV off, sent only when the TV reads on). GET:

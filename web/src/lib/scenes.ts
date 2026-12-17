@@ -3,6 +3,7 @@ import { readJsonFile, writeJsonFile } from "./store";
 import { slug, type Device } from "./registry";
 import { HOUSE_MODES } from "./houseModes";
 import type { HaState } from "./ha";
+import { isRetired } from "./retired";
 
 /**
  * App-level scenes: snapshots of device states, stored as JSON (point
@@ -57,6 +58,24 @@ export function deleteScene(id: string): void {
 }
 
 /**
+ * Drop every stored step for the given devices, in every scene (a device
+ * retired for good, lib/retired). Returns how many steps were removed.
+ */
+export function removeDevicesFromScenes(deviceIds: string[]): number {
+  if (!deviceIds.length) return 0;
+  const gone = new Set(deviceIds);
+  const scenes = load();
+  let removed = 0;
+  for (const scene of scenes) {
+    const kept = scene.states.filter((st) => !gone.has(st.deviceId));
+    removed += scene.states.length - kept.length;
+    scene.states = kept;
+  }
+  if (removed) save(scenes);
+  return removed;
+}
+
+/**
  * Surgical edit: replace ONE device's commands inside a scene, leaving
  * every other device untouched ("fix the sauna in Pre-workout, nothing
  * else changes"). Empty commands removes the device from the scene.
@@ -89,6 +108,8 @@ export function buildSceneStates(
   const out: SceneState[] = [];
   for (const d of devices) {
     if (!d.visible) continue;
+    // A retired device (lib/retired) never enters a scene.
+    if (isRetired(d)) continue;
     const s = states.get(d.entityId);
     if (!s || s.state === "unavailable" || s.state === "unknown") continue;
     if (d.kind === "light" && d.category !== "scene_switch") {

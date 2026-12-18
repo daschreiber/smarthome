@@ -164,7 +164,7 @@ describe("verifyFrameSweep", () => {
     const left = () => getDevice("dining__dining_left")!;
     const leftRead = (state: string) => [{ entity_id: left().entityId, state, attributes: {} } as unknown as HaState];
 
-    it("keeps sending the cloud wake past three sends, and stops the moment the set reads on", async () => {
+    it("keeps sending wakes past three sends, by the network and the cloud in turn, and stops the moment the set reads on", async () => {
       // Dark through the first four minutes, then up.
       let t = 0;
       states.mockImplementation(async () => leftRead((t += FRAME_POLL_MS) > 240_000 ? "on" : "off"));
@@ -173,7 +173,13 @@ describe("verifyFrameSweep", () => {
       await run;
       expect(calls.mock.calls.length).toBeGreaterThan(2);
       expect(calls.mock.calls.length).toBeLessThan(FRAME_ON_ATTEMPTS - 1);
-      for (const c of calls.mock.calls) expect(c.slice(0, 3)).toEqual(["media_player", "turn_on", { entity_id: left().wakeEntityId }]);
+      // Since 2026-12-18 the re-sends alternate: Home Assistant's own
+      // Wake-on-LAN first, then SmartThings, which had begun refusing.
+      const sentTo = calls.mock.calls.map((c) => {
+        expect(c.slice(0, 2)).toEqual(["media_player", "turn_on"]);
+        return (c[2] as { entity_id: string }).entity_id;
+      });
+      expect(sentTo.slice(0, 3)).toEqual([left().entityId, left().wakeEntityId, left().entityId]);
       expect(audits.mock.calls[0][0]).toMatchObject({ command: "frames_turn_on_verify", ok: true });
     });
 

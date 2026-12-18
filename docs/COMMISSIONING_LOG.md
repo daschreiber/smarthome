@@ -3588,3 +3588,46 @@ switch it off whenever it is switched on.
 The unit read `cool` in Home Assistant from 07:00 house time today, before
 this change. The device still shows in the app; switching it on there is
 undone within about half a minute.
+
+## 2026-12-18 — Frames stayed dark on Day mode: SmartThings refuses the cloud wake; local Wake-on-LAN restored
+
+Owner, 06:40 house time: Day mode left the four floor-6 Frames dark, and
+Lights 6 off then on did not bring them back either.
+
+**Cause.** Since the 2026-12-11 core update the only wake was SmartThings'
+cloud "switch on". Home Assistant's four SmartThings TV entities last
+changed on 2026-12-16 at 05:46 UTC and still read "on" after the Night
+press of the 17th darkened every set. Reloading the SmartThings entry on
+the 18th at 04:39 UTC produced the reason: `setup_retry`, "SmartThings API
+quota exceeded. SmartThings requires an active API plan with remaining API
+usage quotas". The relay automation and the app's follower both ran
+(04:02 call_service, 04:37 knx_event ×3); their sends went to a cloud that
+no longer acts on them. Dining Right and the Lounge TV did come on at
+04:39:13 and 04:39:15, cause not established (a late cloud command or a
+remote). Since the reload the SmartThings entities read unavailable; the
+entry retries by itself.
+
+**Fix in Home Assistant** (made over REST, 2026-12-18 04:41 UTC):
+
+- Added the Wake on LAN integration (one entry, the Lounge TV's MAC,
+  broadcast 10.0.0.255), which registers `wake_on_lan.send_magic_packet`.
+- New automation `frames_wake_on_lan`, "Frames: wake over the network when
+  Home Assistant is asked to turn one on": a `samsungtv.turn_on` trigger
+  per floor-6 Frame, sending three rounds of magic packets to each of the
+  set's MAC addresses (Left 2c:99:75:d3:18:c9 and 94:e6:ba:f1:bf:1c, Middle
+  2c:99:75:d3:18:c4 and 94:e6:ba:f7:9b:ba, Right 94:e6:ba:f1:bf:fe, Lounge
+  28:e6:a9:c7:1a:ec). With it the Frames' own entities support turn_on
+  again (features 24381 → 24509).
+- Proof: `media_player.turn_on` on Dining Left and Middle at 04:41:49 UTC;
+  they read on at 04:41:54 and 04:42:00. Right and Lounge were already on,
+  so the packet is unproven for those two.
+
+**Fix in the app.** `executeOnDevice` already sends the local turn_on
+first, so a press now wakes by the network. `reassertCall`
+(`lib/knxLights.ts`) sent every re-assert to the cloud entity; re-asserts
+now alternate local, cloud, local.
+
+Not done: the Den TV (unavailable in Home Assistant, no MAC on record) and
+the other Samsung sets have no wake automation. SmartThings' quota is the
+owner's account matter. Day mode itself has not yet been pressed with this
+in place.

@@ -148,14 +148,19 @@ export function reassertCall(device: Device, cmd: Command, attempt: number): Ser
   const base = buildServiceCall(device, cmd);
   if (attempt === 0) return base;
   if (cmd.command !== "turn_on") return base;
-  // A TV with a wake entity escalates the same way a dimmer does — same
-  // intent, different telegram: the first send is the integration's own
-  // Wake-on-LAN packet (local, works with the internet down), every
-  // re-assert goes through the wake entity instead (SmartThings' cloud
-  // standby channel, which the set answers even when its Wi‑Fi radio
-  // drops magic packets). State is still read from the device's own entity.
+  // A TV with a wake entity has two roads to "on", and the re-asserts
+  // alternate between them. The local one is Home Assistant's Wake-on-LAN
+  // packet (the "Frames: wake over the network" automation, 2026-12-18): it
+  // works with the internet down, but a set's Wi-Fi radio may drop a packet,
+  // so it is worth repeating. The other is the wake entity, SmartThings'
+  // cloud standby channel, which was the only road from 2026-12-11 until
+  // SmartThings began refusing it ("API quota exceeded", 2026-12-16) and
+  // every re-assert went nowhere. Odd attempts stay local, even ones go to
+  // the cloud. State is still read from the device's own entity.
   if (device.kind === "media_player" && device.wakeEntityId) {
-    return { domain: "media_player", service: "turn_on", data: { entity_id: device.wakeEntityId } };
+    return attempt % 2 === 1
+      ? base
+      : { domain: "media_player", service: "turn_on", data: { entity_id: device.wakeEntityId } };
   }
   if (!device.capabilities.includes("brightness")) return base;
   return { ...base, data: { ...base.data, brightness_pct: 100 } };

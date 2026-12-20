@@ -16,7 +16,7 @@ History: `docs/COMMISSIONING_LOG.md` (2026-08-12, 2026-08-21).
 | --- | --- |
 | Home Assistant | `http://10.0.0.69:8123` (LAN) / Nabu Casa URL when away |
 | Core 3 MAC — **never changes** | `00:0f:ff:9f:3b:44` |
-| Core 3 address **now** | `10.0.0.34` since 2026-12-02 (was `10.0.0.38`, `10.0.0.33`, `10.0.0.29`) |
+| Core 3 address **now** | `10.0.0.33` since 2026-12-20 (was `10.0.0.40`, `10.0.0.34`, `10.0.0.38`, `10.0.0.33`, `10.0.0.29`) |
 | Router — Bezeq-managed **FortiGate**, on-site only | `10.0.0.138`; `https://10.0.0.138` is a login page and we hold no credentials; port 80 only redirects there |
 | Green MAC | `20:f8:3b:03:d4:19` (Nabu Casa OUI). The `f8:3b:03:d4:19:20` in Bezeq's 2026-09-03 reply is this rotated by one octet — no such device |
 | KNX connection | **Automatic** since 2026-09-03: HA finds the gateway by KNXnet/IP search on every connect, so its address no longer matters. Was `Tunneling @ 1.1.127 @ 10.0.0.70:3671`. Gateway MAC `00:1e:06:4b:80:08` |
@@ -46,7 +46,8 @@ attempts both repairs itself:
 | --- | --- |
 | `automation.control4_self_heal_reload_after_a_boot_before_internet_failure` | Fault 1. On start: refresh both address sensors, then — if 80%+ of the Control4 entities are `unavailable` — reload the entry up to 3× at 8-minute spacing. |
 | `automation.control4_self_heal_repoint_after_a_dhcp_lease_change` | Fault 2. Drift on for 30 min + 80%+ down + two real disagreeing addresses → `c4_repoint.run` (in memory, no address, no restart) and reload, once per 6 hours. Reports for itself within ~3 minutes. |
-| `input_boolean.c4_self_heal` | Kill switch for both. Turn it **off** before deliberate maintenance that makes the house look like an outage. |
+| `automation.self_heal_keep_looking_for_a_box_that_is_down` | **Added 2026-12-20.** While 80%+ of the Control4 entities or of the CoolMaster units are unavailable, refreshes all four address sensors every five minutes. Without it the repoint depended on one scan three minutes into the boot (see §7). Reads only. |
+| `input_boolean.c4_self_heal` | Kill switch for all of them. Turn it **off** before deliberate maintenance that makes the house look like an outage. |
 | `input_datetime.c4_last_auto_repoint` | The six-hour brake, stamped before the repoint so an attempt that dies half way still burns the window. |
 
 **2026-12-02: the conditions count differently.** Until then every self-heal
@@ -82,7 +83,9 @@ Because the bundle is installed, **§3 is now the whole repair**. §5 exists onl
 for the case where someone has rebuilt the Green.
 
 **Before you start: check whether it already fixed itself.** The self-heal
-takes up to 27 minutes for fault 1 and about 35 minutes for fault 2. Read
+takes up to 27 minutes for fault 1 and about 35 minutes for fault 2,
+counted from the moment the Core 3 is back on the network (the house looks
+for it every five minutes while it is down). Read
 the last notification on the phone before touching anything — they all carry
 the same tag, so the one still showing is the current truth:
 
@@ -432,9 +435,12 @@ On this HA build the `config_entries/remove` websocket command returns
 - **`sensor.c4_ip_watch` can be empty and still be "working".** On 2026-08-21
   it ran once at 04:51 while the network was still coming up, found nothing,
   and — on the old `scan_interval: 86400` — would not have run again for 24
-  hours. The tool then says "Cannot find where the Core 3 is" and stops. It is
-  now 43200, but the trap is structural: after a bad boot, force a refresh
-  rather than trusting the reading —
+  hours. The tool then says "Cannot find where the Core 3 is" and stops. The
+  same empty reading left the self-heal repoint idle on 2026-12-13 and for
+  six hours on 2026-12-20. Since 2026-12-20 the house rescans every five
+  minutes while Control4 is down, so an `unknown` that persists now means the
+  Core 3 really is not answering on the LAN. By hand, force a refresh rather
+  than trusting the reading —
   `hass.callService('homeassistant','update_entity',{entity_id:'sensor.c4_ip_watch'})`.
 - **A macOS terminal cannot be driven by an agent.** Computer-use grants
   Terminal in *click-only* mode: visible and clickable, but no typing or
@@ -466,6 +472,7 @@ On this HA build the `config_entries/remove` websocket command returns
 | 2026-08-21 | `10.0.0.38` | Nmap Tracker, then `c4_scan.py` confirmed it | `shell_command.c4_repoint`, one restart |
 | 2026-12-02 | `10.0.0.34` | `sensor.c4_ip_watch`, confirmed from the Mac's ARP table | `c4_repoint.run` (in-memory, new custom component) after two file-rewrite attempts were clobbered |
 | 2026-12-13 | `10.0.0.40` | `sensor.c4_ip_watch` after a forced refresh (it read `unknown` from the boot) | `c4_recover.py repoint --ip 10.0.0.40 --yes` from a cloud session through the Nabu Casa URL; 13 seconds, no restart |
+| 2026-12-20 | `10.0.0.33` | `sensor.c4_ip_watch` after a forced refresh (`unknown` since the boot, again), confirmed from the Mac's ARP table | `c4_recover.py repoint --ip 10.0.0.33 --yes` from the dev Mac on the LAN; no restart. Keep-looking automation added the same evening |
 
 ---
 

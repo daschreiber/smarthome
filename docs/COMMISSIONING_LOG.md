@@ -3631,3 +3631,82 @@ Not done: the Den TV (unavailable in Home Assistant, no MAC on record) and
 the other Samsung sets have no wake automation. SmartThings' quota is the
 owner's account matter. Day mode itself has not yet been pressed with this
 in place.
+
+## 2026-12-20 — Sixth outage: Core 3 back on 10.0.0.33; the self-heal sat idle for six hours, and why
+
+Times are UTC; house time is two hours ahead.
+
+**What happened.** Power cut in the afternoon. Home Assistant booted at
+13:39. Control4 came up in `setup_retry` ("Timeout connecting to Control4
+controller at 10.0.0.40"); all 168 lights, the underfloor zones and the
+changeover relays were unavailable. The app's server could not reach the
+house from 13:38 to 14:37. The owner found the house still down in the
+evening.
+
+**Why the automatic repair did nothing.**
+
+- `c4_reload_after_boot` ran as designed: it forced the address sensors
+  three minutes into the boot, reloaded the entry three times and gave up at
+  15:03 with "Control4 did not come back". (The run took 83 minutes, not 27;
+  the reload calls were slow while the internet was out.)
+- `c4_auto_repoint` never ran. It acts on `binary_sensor.c4_ip_drift`, which
+  needs `sensor.c4_ip_watch` to hold an address. The scan at boot (13:39:57)
+  and the forced one three minutes later both read `unknown`: the Core 3 was
+  not on the network yet. Nothing looked again; the sensor's own interval is
+  twelve hours. The drift sensor stayed off for six hours with the Core 3
+  sitting at a new address.
+- This is the fault the 2026-12-13 (afternoon) entry named and left open.
+  The address `10.0.0.40` had meanwhile gone to another device, so pings to
+  it answered, which proves nothing.
+
+**Repair, at about 19:48,** from the dev Mac on the house LAN with the admin
+token from the Mac's keychain:
+
+1. `tools/c4_recover.py diagnose`: 146/146 lights down, entry `setup_retry`,
+   observed address `unknown`.
+2. A ping sweep from the Mac put the Core 3's MAC at `10.0.0.33`;
+   `homeassistant.update_entity` on `sensor.c4_ip_watch` then read the same.
+3. `tools/c4_recover.py repoint --ip 10.0.0.33 --yes`: "repointed 10.0.0.40
+   -> 10.0.0.33; entry loaded; 146/146 lights back". No restart.
+
+Runbook §4 afterwards: entry `loaded`, 179 devices, 178 entities, 0/168
+lights and 0/31 climate unavailable, both addresses `10.0.0.33`, drift off.
+No physical light was checked by a person.
+
+Collateral from the same boot: Eight Sleep was in `setup_error` and loaded
+on one reload; Yale's five entities came back on a reload. The stale
+"Control4 did not come back" notification was dismissed.
+
+**The fix: keep looking.** New automation `c4_keep_looking`
+("Self-heal — keep looking for a box that is down") in
+`ha/c4_recovery.yaml`. Every five minutes, while 80%+ of the Control4
+entities or of the `climate.l1_*` units are unavailable and the kill switch
+is on, it refreshes the four address sensors. A Core 3 or CoolMaster that
+joins the network late is now seen within five minutes, the drift sensor
+turns on, and the existing repoint takes over on its unchanged thirty-minute
+hold. It reads only: 254 UDP datagrams on the LAN and `/proc/net/arp`. The
+"did not come back" message now says the house keeps looking and quotes the
+current reading.
+
+Installed on the Green the same evening through the File editor API from
+the Mac: backup `configuration.yaml.bak-2026-12-20` in `/config`
+(byte-verified), write, byte-exact read-back, `check_config` valid,
+`automation.reload`, no restart. The live self-heal blocks were compared
+with the repo first and matched.
+
+Tested: its condition renders false on the healthy house (178 Control4
+entities, 16 units, none unavailable); the 19:55 run ended in
+`failed_conditions`; a run forced past the condition finished without
+error. **Not tested: the real path**, a boot with the Core 3 arriving late
+at a new address. That needs an outage; the next one is the test. Expected
+then: "Control4 — repointing now" about 35 minutes after the Core 3 is back
+on the network, then "Control4 is back".
+
+Still unavailable and not part of this fault: SmartThings (`setup_retry`,
+API quota exceeded on the owner's account, as on 2026-12-18), the Floor 6
+Roborock, the Gym Sonos (since 19:43), and the Echo and VSSL devices that
+are not in this house. The three Echoes in the house are online.
+
+Runbook §9 is unchanged: a DHCP reservation for `00:0f:ff:9f:3b:44` on the
+router ends this, and the reservation Bezeq reported on 2026-09-03 is
+evidently not holding (four addresses since).

@@ -237,6 +237,7 @@ address and cannot follow a move. Three more automations in
 | `cm_ip_drift_alert` | Detects, 5-minute debounce. |
 | `cm_auto_repoint` | Acts: same conditions as `c4_auto_repoint` on the `climate.l1_*` population, a 35-minute hold, and it stands down while `binary_sensor.c4_ip_drift` is on — so when both boxes move on one boot the Control4 repair goes first and this one follows once its drift has cleared. Calls `c4_repoint.run` with `target: coolmaster`, refreshes `sensor.cm_configured_host`, waits for the units, reports under the `cm_auto_repoint` tag. |
 | `cm_after_boot` | Refreshes both CoolMaster sensors three minutes into every boot. (It also used to confirm a repoint on the boot that followed it; the repoint no longer restarts and reports for itself.) |
+| `c4_keep_looking` | Added 2026-12-20. Every five minutes, while 80%+ of the Control4 entities or of the `climate.l1_*` units are unavailable, refreshes `sensor.c4_ip_watch`, `sensor.c4_configured_host`, `sensor.cm_ip_watch` and `sensor.cm_configured_host`. The repoints act on the drift sensors, which need the scan to have seen the box; the scan at boot can come too early (2026-12-13, 2026-12-20). Reads only; rides the kill switch. |
 
 The two that act ride the kill switch; the alert, like Control4's, always
 fires and says whether self-heal is on. Both repoints also re-evaluate when

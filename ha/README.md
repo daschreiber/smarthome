@@ -77,6 +77,10 @@ two passes at 20 s and about 45 s because a set still waking answers
 `unreachable`. It asks the set's own Art API (port 8002) first and leaves
 a set already in art alone, and it reads host and token from HA's Samsung TV
 config entry, so the TV shows no second "Allow" prompt.
+Since 2026-12-18 no run can hang: a watchdog ends it at 25 s, and a set
+that is powered on (its port 8001 says `PowerState: on`) but will not
+answer the Art API gets one short KEY_POWER and is asked again (`key` in
+the trace; never at a set that said `art`, never under `--check`).
 `shell_command.frame_art_lounge_check` only reports (`art` / `tv` /
 `unreachable`) — the honest "is someone watching" signal the sticking
 SmartThings sensor is not. After adding the `shell_command:` lines, reload

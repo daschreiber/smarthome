@@ -3967,3 +3967,31 @@ app's next tick. One run.
 SmartThings wake is refused; a KEY_POWER through `remote.gym_gym_tv` woke
 it from standby in seven seconds. The app's pause switch does not pause the
 new automation.
+
+## 2026-12-21 — Gym TV: a power key wakes it when the gym lights come on
+
+Owner asked for the wake offered in the entry above.
+
+**Added** in Home Assistant (`gym_tv_on_with_lights`, copy in
+`ha/gym_tv_on.yaml`; one line `shell_command.frame_power_gym` in
+`/config/configuration.yaml`, config check valid, shell commands reloaded,
+no restart): on the lights changing off -> on, ask the set its own
+PowerState; only on `standby`, one KEY_POWER through `remote.gym_gym_tv`;
+then, once the TV reads on and the lights are still on, open the Apple TV
+app (the follower opens it only on a TV it woke itself, and by its tick
+this automation has already woken the set). No app change.
+
+**Tests** (lights switched from Home Assistant, UTC):
+- TV in standby: lights on 07:12:01, probe `standby`, key 07:12:02, set
+  answered `on` by 07:12:05, Home Assistant read it on at 07:12:12, app
+  launch sent 07:12:15. Still on at 07:13:22, after the app's tick.
+- TV already on: lights on 07:16:37, probe `on`, no key, TV stayed on past
+  the app's tick (07:17:29).
+- Lights off after each: TV off within seconds (the off automation).
+
+**Not proven / seen.** Nobody looked at the screen, so the Apple TV app
+opening is the service call returning without error, no more. A key sent
+by hand eight seconds after the set went off was ignored (set still
+`standby` 20 s later): lights off and straight on again can leave the TV
+off. A wake after a full night's standby is untested. The app's pause
+switch does not pause this automation.

@@ -3891,3 +3891,26 @@ sauna room to go on, either automatically or manually. It's faulty."
 - **Limit:** the app, and now Home Assistant, switch the unit off after it
   reads on. A press on its wall controller still starts it for the seconds
   that takes. Only isolating its power stops that.
+
+## 2026-12-21 — Dining Right ignores Wake-on-LAN too; it gets the same power key
+
+Owner: "add the key fallback for Dining Right too".
+
+**Measured first** (UTC). Dining Right (10.0.0.29, single Wi-Fi MAC) was
+switched off at 04:41:43 and `media_player.turn_on` sent the packets at
+about 04:42:14. From 04:43:12 to 04:43:38 its port 8001 still answered
+`PowerState: standby`: 85 s after the packets it had not woken. What
+brought it on at 04:17:23 this morning is not established.
+
+**Added** (live, no restart; `ha/frames_wake.yaml`):
+`shell_command.frame_power_dining_right` and automation
+`frames_wake_key_right`, the Lounge TV's automation with the set changed.
+
+| Case | Result |
+| --- | --- |
+| Standby, turn_on (04:44:07) | probe `standby` at 04:44:17, one key at 04:44:18, `PowerState: on` by 04:44:23, art script answered `art` — PASS |
+| On, turn_on (04:45:23) | probe `on`, no key, still `art` — PASS |
+
+Not covered: a night's standby; the 12-18 case of this set waking on its
+menu. Left and Middle (wired MAC as well) have no key fallback and woke by
+packet today. Nobody has confirmed the screen by eye.

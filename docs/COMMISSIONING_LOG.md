@@ -3819,3 +3819,51 @@ Second four-set run, 04:21 UTC: `art` four times, 3.5 s each, all four
 - After the 12-20 power cut the sets hold new addresses (Lounge 10.0.0.22,
   Left .25, Middle .9; Right still .29). The script follows the config
   entry, so nothing needed doing.
+
+## 2026-12-21 — Day mode left the Lounge TV dark: it ignores Wake-on-LAN; a power key now follows
+
+Owner, morning of the 21st: Day mode brought up the Dining sets; the Lounge
+TV "did not come on at all".
+
+**Evidence** (UTC; house time +2). The press reached Home Assistant at
+04:16:03 and the app answered 202. `frames_wake_on_lan` ran for the Lounge
+TV at 04:16:46 and 04:18:23, three rounds of magic packets each to
+28:e6:a9:c7:1a:ec. At 04:20 the set answered ping and its own device
+information on port 8001: `PowerState: standby`, `networkType: wireless`.
+SmartThings was still `setup_retry` (quota), so the cloud road did
+nothing. On 12-18 the packet had been left "unproven" for this set; it is
+now shown not to wake it. Left, Middle and Right woke by packet
+(04:16:10, 04:16:49, 04:17:23). Both art passes of the relay answered `art`
+for the Lounge TV while it was in standby, so the trace looked healthy.
+
+**Immediate repair.** One `remote.send_command` KEY_POWER through Home
+Assistant at about 04:21:30; the set read on at 04:21:43 and answered `art`.
+
+**Fix** (live on the Green, no restart; copy in `ha/frames_wake.yaml`):
+
+- `frame_art.py --power`: read-only, prints the set's own PowerState word
+  (`on`, `standby`) or `unreachable`. `shell_command.frame_power_lounge`.
+- New automation `frames_wake_key_lounge`: ten seconds after the packets,
+  ask the set; only on `standby` send one short KEY_POWER. Mode single with
+  a 30 s closing delay: at most one press per 40 s.
+- `frames_wake_on_lan` now ends by firing `frames_wake_sent`; the key
+  automation triggers on that. A first version triggered on
+  `samsungtv.turn_on` directly and made the turn_on call take 44 s, because
+  the caller waits for the trigger's actions; with the event it returns in 3 s.
+- `/config/configuration.yaml.bak-2026-12-21` is the config before the one
+  added shell_command line; `check_config` valid.
+
+**Tests on the Lounge TV.**
+
+| Case | Result |
+| --- | --- |
+| Set on, turn_on called (04:30:03) | probe `on`, no key, still `art` — PASS |
+| Set in standby, two turn_on calls 7 s apart (04:31:42, 04:31:49) | first run: probe `standby`, one key; second run dropped (`failed_single`); `PowerState: on` by 04:31:57, `art` — PASS |
+
+The set was switched off twice for these tests, about a minute each.
+
+**Not covered.** The standby in the tests was 30 s old, not a night's; the
+key woke the set after eight hours of standby in the immediate repair, but
+through a manual call, not the automation. Dining Right has a single Wi-Fi
+MAC too and woke by packet today; it has no key fallback. The relay still
+reads `art` from a set in standby. Nobody has confirmed the screen by eye.

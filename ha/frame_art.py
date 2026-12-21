@@ -15,6 +15,7 @@ so running this twice, or on a set nobody woke, changes nothing.
 
     python3 frame_art.py "Lounge TV"            # art if it is not already
     python3 frame_art.py "Lounge TV" --check    # report only
+    python3 frame_art.py "Lounge TV" --power    # the set's power state only
 
 The argument is a piece of the Samsung TV config entry's title. Host and
 token are read from that entry (.storage/core.config_entries), so the TV
@@ -157,15 +158,23 @@ def find_entry(fragment):
     return None
 
 
-def powered_on(host):
-    """True only if the set itself says, now, that it is on (see docstring)."""
+def power_state(host):
+    """The set's own PowerState word, lower case ("on", "standby"), or None
+    if its device information did not answer in time. Read-only."""
     def ask():
         url = f"http://{host}:{INFO_PORT}/api/v2/"
         with urllib.request.urlopen(url, timeout=INFO_TIMEOUT) as resp:  # noqa: S310
             return json.load(resp)["device"]["PowerState"]
 
     status, value = bounded(ask, INFO_TIMEOUT + 1)
-    return status == "ok" and isinstance(value, str) and value.lower() == "on"
+    if status == "ok" and isinstance(value, str):
+        return value.lower()
+    return None
+
+
+def powered_on(host):
+    """True only if the set itself says, now, that it is on (see docstring)."""
+    return power_state(host) == "on"
 
 
 class Frame:
@@ -241,10 +250,14 @@ def main(argv):
     args = [a for a in argv if not a.startswith("--")]
     check_only = "--check" in argv
     if not args:
-        finish("usage: frame_art.py <entry title fragment> [--check]", 2)
+        finish("usage: frame_art.py <entry title fragment> [--check | --power]", 2)
     entry = find_entry(args[0])
     if entry is None or not entry["data"].get("host"):
         finish("unknown")
+    if "--power" in argv:
+        # Read-only: the set's own word ("on", "standby"), for the wake
+        # automation that presses the power key only at a set in standby.
+        finish(power_state(entry["data"]["host"]) or "unreachable")
     frame = Frame(entry)
 
     mode = frame.artmode()

@@ -68,6 +68,13 @@ TV with the floor's lights, as the whole-house Exit already does. Live test
 that day: the button switched the Den lights off and left the TV on, so
 it was not yet in the relay; its address goes in that row.
 
+**Waking the Frames** (`frames_wake.yaml`, a copy of two automations kept
+in Home Assistant's own automations file). Each floor-6 Frame's turn_on
+sends Wake-on-LAN packets. The Lounge TV ignores them in standby
+(2026-12-21), so ten seconds later a second automation asks the set its
+power state (`frame_art.py --power`) and sends one short KEY_POWER only if
+it says `standby`.
+
 **Back to art after a wake** (owner, 2026-09-20: Day Mode brought the Lounge
 TV up as a television). A Frame wakes into whatever it showed when it went
 off, and SmartThings has no "show art" command. `frame_art.py` goes in

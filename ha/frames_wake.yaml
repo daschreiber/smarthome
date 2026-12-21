@@ -1,5 +1,5 @@
 # Waking the floor-6 Frames from Home Assistant. A copy, for the record, of
-# two automations that live in /config/automations.yaml on the Green (made
+# three automations that live in /config/automations.yaml on the Green (made
 # through Home Assistant's automation config API, ids below). To restore
 # one, paste it into Settings -> Automations -> Edit in YAML.
 #
@@ -16,6 +16,9 @@
 #    closing delay = at most one press per 40 s, so two quick turn_on calls
 #    cannot switch it on and off again.
 #    Needs shell_command.frame_power_lounge (ha/artframes_keypad.yaml).
+# 3. frames_wake_key_right (2026-12-21): the same for Dining Right, also on
+#    Wi-Fi only; it sat in standby 85 s after a round of packets.
+#    Needs shell_command.frame_power_dining_right.
 
 - id: frames_wake_on_lan
   alias: "Frames: wake over the network when Home Assistant is asked to turn one on"
@@ -66,5 +69,26 @@
       then:
         - action: remote.send_command
           target: { entity_id: remote.lounge_tv_qe85ls03dauxsq }
+          data: { command: ["KEY_POWER"] }
+    - delay: { seconds: 30 }
+
+- id: frames_wake_key_right
+  alias: "Frames: power key for Dining Right when it ignores the network wake"
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: event
+      event_type: frames_wake_sent
+      event_data: { set: right }
+  actions:
+    - delay: { seconds: 10 }
+    - action: shell_command.frame_power_dining_right
+      response_variable: power
+    - if:
+        - condition: template
+          value_template: "{{ (power.stdout | default('')) | trim == 'standby' }}"
+      then:
+        - action: remote.send_command
+          target: { entity_id: remote.right_32_qe32ls03cbuxil }
           data: { command: ["KEY_POWER"] }
     - delay: { seconds: 30 }

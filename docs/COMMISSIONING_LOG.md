@@ -3710,3 +3710,102 @@ are not in this house. The three Echoes in the house are online.
 Runbook §9 is unchanged: a DHCP reservation for `00:0f:ff:9f:3b:44` on the
 router ends this, and the reservation Bezeq reported on 2026-09-03 is
 evidently not holding (four addresses since).
+
+## 2026-12-18 to 12-21 — Dining Right lost its photos; `frame_art.py` can no longer hang
+
+Owner, 2026-12-18 about 06:39 house time: Dining Right came on showing its
+menu, not art. `shell_command.frame_art_dining_right` hung twice until Home
+Assistant killed it at 60 s. A short KEY_POWER through
+`remote.send_command` switched the set over, and it then showed "No Photos
+Yet". Left and Middle, same model, came up in art with their photos.
+
+**The photos (read-only, 2026-12-18 05:30 UTC).** Asked through each set's
+own Art API on port 8002, with the token Home Assistant holds, by a
+temporary helper on the Green (`/config/frame_probe.py` and two
+`shell_command` lines; both removed again, `configuration.yaml` byte-equal
+to its backup, Shell commands reloaded, no restart):
+
+| | Dining Right | Dining Left |
+| --- | --- | --- |
+| Art mode | on | on |
+| Current artwork | `MY_F0029`, my photo | `MY_F0097`, my photo |
+| My photos (`MY-C0002`) | 36, `MY_F0001`–`MY_F0036` | 104, up to `MY_F0104` |
+| Dates on them | all 2026-12-18, 06:49–06:52 | 2025-09-10 to 2026-09-13 |
+
+So on Right it was nothing there, not nothing selected: no photo older than
+that morning exists on the set and the numbering had started again at 1.
+The 36 are a phone upload made ten minutes after the wake. The earlier
+library is gone from the set.
+
+**Cause: not established.** Device information on port 8001 is identical
+on Right, Left and Middle (QE32LS03CBUXIL, `23_KANTSU2E_FTV_OS80`, API
+2.0.25, Art API 4.3.4.0; `firmwareVersion` reads "Unknown" on all three, so
+no firmware number can be compared locally). Right kept its name, its Smart
+Hub agreement and Home Assistant's pairing, so it was not a factory reset
+of the whole set. History and logbook from 2026-12-17 19:30 to 12-18 05:00
+UTC show one difference: Right came on by itself at 04:39:13 UTC, Left and
+Middle by Wake-on-LAN at 04:41:54 and 04:42:00. Nothing sent that morning
+uploads or deletes content. When the store was emptied, and by what, cannot
+be read from anything reachable here.
+
+**What hung.** samsungtvws 3.0.7 applies its `timeout` to each socket read
+and reads in a loop until the reply it wants arrives, so the script's 8 s
+did not bound the art query on a set that was on and not answering it.
+
+**What changed in `ha/frame_art.py`** (deployed to `/config` through the
+File editor API on 2026-12-18 05:36 UTC, byte-exact read-back; the same
+file was still there after the reboot of 12-20):
+
+- A watchdog ends the process at 25 s whatever any thread is doing, with
+  one word printed. Every call into the library runs in its own thread on
+  its own connection and is given 4 s; one that does not come back is
+  abandoned.
+- New road, result word `key`: the Art API silent twice a few seconds
+  apart, or `set_artmode` refused, on a set that is powered on → one short
+  KEY_POWER, then ask again (and send the art switch if the set now says
+  "not in art"). `failed: key`, exit 1, if it still does not answer.
+- Powered on means the set's own device information on port 8001 answered
+  `PowerState: "on"` immediately before the press. Anything else — no
+  answer, `standby`, an empty field — and no key is sent. Never at a set
+  that said art in that run, never under `--check`, at most once per run.
+- Unchanged: host and token from the config entry, token never printed,
+  one word, exit 0 unless the switch failed. New words besides `key`:
+  `timeout` (limit hit, nothing sent) and `failed: timeout`.
+
+**Tests.**
+
+- Against a stand-in for the library (ten cases, each with and without
+  `--check`): a set in art, no key, `art`; a set that is off and hangs or
+  errors, no key, `unreachable` in 4 s; art query hanging on a powered set,
+  one key, `key` in 12 s; `set_artmode` failing on a powered set, one key,
+  `key`; the same on a set not known to be on, no key, `failed:
+  set_artmode`; a set in art but silent, one key, then the art switch,
+  `key`; every call hanging, one key, `failed: key` at 24.1 s; `--check`
+  in every case no key, at most 9.7 s. Watchdog alone: `timeout`.
+- On the sets, 12-18 05:36 UTC, all in art: Dining Left `art` in 2.2 s and
+  still in art; both `--check` commands `art` in about 2.3 s.
+- 12-21, first real Morning with the new script (04:16 UTC, relay trace):
+  pass one Lounge `art`, Left `art`, Middle `unreachable` in 6.4 s (not yet
+  on), Right `art`; pass two `art` four times, each about 3.5 s. No key.
+- 12-21 04:18 UTC, all four by hand: Lounge `art` 3.4 s, Left `art` 3.5 s,
+  Middle `art` 3.5 s, **Right `set` in 5.6 s**, then `art` when asked
+  again.
+
+**Not proven: the key road on a real set.** It needs a set on its menu
+(Home on Dining Right's remote); that test has not been made. The road is
+proven only against the stand-in library.
+
+**Found on 12-21 and not changed.**
+
+- A set in standby answers `art`. The Lounge TV read `PowerState: standby`
+  and off in Home Assistant (since 12-20 19:35 UTC; the two Wake-on-LAN
+  rounds at 04:16 did not bring it on), and the script said `art` for it
+  each time. Right answered `art` to both relay passes (04:16:37, 04:17:11)
+  and turned on at 04:17:23 — out of art, which is what the hand run at
+  04:18:43 found and set right. So `art` from this script does not mean the
+  screen is lit, and both passes can be over before a slow set is up. The
+  port 8001 power state would tell the two apart; a later third pass is a
+  change to the relay. Neither is made here.
+- After the 12-20 power cut the sets hold new addresses (Lounge 10.0.0.22,
+  Left .25, Middle .9; Right still .29). The script follows the config
+  entry, so nothing needed doing.

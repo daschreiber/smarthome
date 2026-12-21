@@ -1,0 +1,70 @@
+# Waking the floor-6 Frames from Home Assistant. A copy, for the record, of
+# two automations that live in /config/automations.yaml on the Green (made
+# through Home Assistant's automation config API, ids below). To restore
+# one, paste it into Settings -> Automations -> Edit in YAML.
+#
+# 1. frames_wake_on_lan (2026-12-18): the Samsung TV integration no longer
+#    sends Wake-on-LAN itself; each Frame's turn_on runs this instead. Since
+#    2026-12-21 it ends by firing `frames_wake_sent`, so a follow-up can run
+#    without holding up the turn_on call (a trigger's actions are awaited by
+#    the caller: a 40 s follow-up inside it made turn_on take 44 s).
+# 2. frames_wake_key_lounge (2026-12-21): the Lounge TV is on Wi-Fi and sat
+#    in standby through two rounds of packets while answering on the
+#    network. Ten seconds after the packets, ask the set itself; only on
+#    "standby" send one short KEY_POWER. A set that says "on" gets nothing:
+#    a short press there switches art to television. Single mode plus the
+#    closing delay = at most one press per 40 s, so two quick turn_on calls
+#    cannot switch it on and off again.
+#    Needs shell_command.frame_power_lounge (ha/artframes_keypad.yaml).
+
+- id: frames_wake_on_lan
+  alias: "Frames: wake over the network when Home Assistant is asked to turn one on"
+  mode: parallel
+  max: 10
+  variables:
+    macs:
+      left: ["2c:99:75:d3:18:c9", "94:e6:ba:f1:bf:1c"]
+      middle: ["2c:99:75:d3:18:c4", "94:e6:ba:f7:9b:ba"]
+      right: ["94:e6:ba:f1:bf:fe"]
+      lounge: ["28:e6:a9:c7:1a:ec"]
+  triggers:
+    - { trigger: samsungtv.turn_on, entity_id: media_player.left_32_qe32ls03cbuxil, id: left }
+    - { trigger: samsungtv.turn_on, entity_id: media_player.middle_32_qe32ls03cbuxil, id: middle }
+    - { trigger: samsungtv.turn_on, entity_id: media_player.right_32_qe32ls03cbuxil, id: right }
+    - { trigger: samsungtv.turn_on, entity_id: media_player.lounge_tv_qe85ls03dauxsq, id: lounge }
+  actions:
+    - repeat:
+        count: 3
+        sequence:
+          - repeat:
+              for_each: "{{ macs[trigger.id] }}"
+              sequence:
+                - action: wake_on_lan.send_magic_packet
+                  data: { mac: "{{ repeat.item }}", broadcast_address: "10.0.0.255" }
+                - action: wake_on_lan.send_magic_packet
+                  data: { mac: "{{ repeat.item }}" }
+          - delay: { seconds: 1 }
+    - event: frames_wake_sent
+      event_data:
+        set: "{{ trigger.id }}"
+
+- id: frames_wake_key_lounge
+  alias: "Frames: power key for the Lounge TV when it ignores the network wake"
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: event
+      event_type: frames_wake_sent
+      event_data: { set: lounge }
+  actions:
+    - delay: { seconds: 10 }
+    - action: shell_command.frame_power_lounge
+      response_variable: power
+    - if:
+        - condition: template
+          value_template: "{{ (power.stdout | default('')) | trim == 'standby' }}"
+      then:
+        - action: remote.send_command
+          target: { entity_id: remote.lounge_tv_qe85ls03dauxsq }
+          data: { command: ["KEY_POWER"] }
+    - delay: { seconds: 30 }

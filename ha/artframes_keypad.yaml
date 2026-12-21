@@ -87,6 +87,9 @@ knx:
 shell_command:
   frame_art_lounge: 'python3 /config/frame_art.py "Lounge TV"'
   frame_art_lounge_check: 'python3 /config/frame_art.py "Lounge TV" --check'
+  # Read-only: the Lounge TV's own power state, for frames_wake_key_lounge
+  # (ha/frames_wake.yaml).
+  frame_power_lounge: 'python3 /config/frame_art.py "Lounge TV" --power'
   frame_art_dining_left: 'python3 /config/frame_art.py "Left 32"'
   frame_art_dining_middle: 'python3 /config/frame_art.py "Middle 32"'
   frame_art_dining_right: 'python3 /config/frame_art.py "Right 32"'

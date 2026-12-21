@@ -68,6 +68,11 @@ TV with the floor's lights, as the whole-house Exit already does. Live test
 that day: the button switched the Den lights off and left the TV on, so
 it was not yet in the relay; its address goes in that row.
 
+**Gym TV off with the lights** (`gym_tv_off.yaml`, a copy of an automation
+kept in Home Assistant's own automations file). The app's gym follower acts
+on a 30 s tick; this switches the TV off at once when the gym lights go
+from on to off, if the TV reads on.
+
 **Waking the Frames** (`frames_wake.yaml`, a copy of five automations kept
 in Home Assistant's own automations file). Each floor-6 Frame's turn_on
 sends Wake-on-LAN packets. The Lounge TV and Dining Right, both on Wi-Fi

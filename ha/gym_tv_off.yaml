@@ -1,0 +1,32 @@
+# Gym TV: off the moment the gym lights go off. A copy, for the record, of
+# an automation kept in /config/automations.yaml on the Green (id
+# gym_tv_off_with_lights). To restore it, paste into Settings ->
+# Automations -> Edit in YAML.
+#
+# The app's gym follower (web/src/lib/gymwatch.ts) does the same on its 30 s
+# tick, and only while the app can reach the house: the screen stayed on for
+# up to 40 s (owner, 2026-12-21). This is the off half, local and at once.
+# The app's off is left in place as a backstop: it sends only when the TV
+# reads on, and by its tick this automation has already switched it off.
+# The app's pause switch does NOT pause this; disable the automation here.
+#
+# Only a real on -> off change of the lights (not unavailable -> off), and
+# only if the TV reads on: its off is a power key, which would switch on a
+# set that is already off.
+
+- id: gym_tv_off_with_lights
+  alias: "Gym TV: off the moment the gym lights go off"
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: light.knx_dimmer_gym_lights
+      from: "on"
+      to: "off"
+  conditions:
+    - condition: state
+      entity_id: media_player.gym_gym_tv
+      state: "on"
+  actions:
+    - action: media_player.turn_off
+      target: { entity_id: media_player.gym_gym_tv }

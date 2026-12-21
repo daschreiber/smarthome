@@ -1,5 +1,5 @@
 # Waking the floor-6 Frames from Home Assistant. A copy, for the record, of
-# three automations that live in /config/automations.yaml on the Green (made
+# five automations that live in /config/automations.yaml on the Green (made
 # through Home Assistant's automation config API, ids below). To restore
 # one, paste it into Settings -> Automations -> Edit in YAML.
 #
@@ -19,6 +19,11 @@
 # 3. frames_wake_key_right (2026-12-21): the same for Dining Right, also on
 #    Wi-Fi only; it sat in standby 85 s after a round of packets.
 #    Needs shell_command.frame_power_dining_right.
+# 4. frames_wake_key_left, frames_wake_key_middle (2026-12-21, owner's
+#    request): the same for Dining Left and Middle. A net for a state not
+#    yet seen: these two wake by packet within five seconds, and when off
+#    they do not answer on the network at all ("unreachable", no key).
+#    Need shell_command.frame_power_dining_left / _middle.
 
 - id: frames_wake_on_lan
   alias: "Frames: wake over the network when Home Assistant is asked to turn one on"
@@ -90,5 +95,47 @@
       then:
         - action: remote.send_command
           target: { entity_id: remote.right_32_qe32ls03cbuxil }
+          data: { command: ["KEY_POWER"] }
+    - delay: { seconds: 30 }
+
+- id: frames_wake_key_left
+  alias: "Frames: power key for Dining Left when it ignores the network wake"
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: event
+      event_type: frames_wake_sent
+      event_data: { set: left }
+  actions:
+    - delay: { seconds: 10 }
+    - action: shell_command.frame_power_dining_left
+      response_variable: power
+    - if:
+        - condition: template
+          value_template: "{{ (power.stdout | default('')) | trim == 'standby' }}"
+      then:
+        - action: remote.send_command
+          target: { entity_id: remote.left_32_qe32ls03cbuxil }
+          data: { command: ["KEY_POWER"] }
+    - delay: { seconds: 30 }
+
+- id: frames_wake_key_middle
+  alias: "Frames: power key for Dining Middle when it ignores the network wake"
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: event
+      event_type: frames_wake_sent
+      event_data: { set: middle }
+  actions:
+    - delay: { seconds: 10 }
+    - action: shell_command.frame_power_dining_middle
+      response_variable: power
+    - if:
+        - condition: template
+          value_template: "{{ (power.stdout | default('')) | trim == 'standby' }}"
+      then:
+        - action: remote.send_command
+          target: { entity_id: remote.middle_32_qe32ls03cbuxil }
           data: { command: ["KEY_POWER"] }
     - delay: { seconds: 30 }

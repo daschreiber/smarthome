@@ -3914,3 +3914,27 @@ brought it on at 04:17:23 this morning is not established.
 Not covered: a night's standby; the 12-18 case of this set waking on its
 menu. Left and Middle (wired MAC as well) have no key fallback and woke by
 packet today. Nobody has confirmed the screen by eye.
+
+## 2026-12-21 — Dining Left and Middle get the key automation too, as a net
+
+Owner: "add the key fallback for Dining Left and Middle too".
+
+**Measured first** (UTC). Both switched off; at 05:13:17 each answered
+`unreachable` to `--power` (off, these two do not answer on port 8001 at
+all, unlike Right and the Lounge TV, which sit in `standby`). `turn_on` at
+about 05:13:17; both read `on` at 05:13:22. They wake by packet in five
+seconds.
+
+**Added** (live, no restart; `ha/frames_wake.yaml`):
+`shell_command.frame_power_dining_left` / `_middle` and automations
+`frames_wake_key_left` / `frames_wake_key_middle`, the same as Right's.
+
+| Case | Result |
+| --- | --- |
+| On, turn_on (05:14:15) | both probe `on`, no key — PASS |
+| Off, turn_on (05:15:49) | both woke by packet; probe `on` at +10 s, no key; both `art` — PASS |
+
+The key itself has never fired for these two: the state it guards against
+(`standby` ten seconds after the packets) was not produced. If one of them
+is off rather than in standby and ignores the packets, the probe reads
+`unreachable` and no key is sent.

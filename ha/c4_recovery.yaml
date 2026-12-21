@@ -323,10 +323,12 @@ automation manual_c4_selfheal:
           title: Control4 did not come back
           notification_id: c4_selfheal_gave_up
           message: >-
-            Three reloads over twenty-seven minutes did not clear it, so
-            this is not just the cloud-auth timeout. If the Core 3 has also
-            moved, the repoint automation takes over at the thirty-minute
-            mark; otherwise docs/OUTAGE_RECOVERY_RUNBOOK.md.
+            Three reloads did not clear it, so this is not just the
+            cloud-auth timeout. The house keeps looking for the Core 3
+            every five minutes (it reads {{ states('sensor.c4_ip_watch') }}
+            now); once it is seen at a new address the repoint automation
+            takes over thirty minutes later. Otherwise
+            docs/OUTAGE_RECOVERY_RUNBOOK.md.
       - action: notify.mobile_app_daniel_iphone_17
         continue_on_error: true
         data:
@@ -817,5 +819,61 @@ automation manual_cm_selfheal:
       - action: homeassistant.update_entity
         target:
           entity_id:
+            - sensor.cm_ip_watch
+            - sensor.cm_configured_host
+
+# ---------------------------------------------------------------------------
+# Keep looking (added 2026-12-20, after the sixth occurrence)
+#
+# The two repoint automations act on binary_sensor.c4_ip_drift / cm_ip_drift,
+# and those only turn on when the scan has SEEN the box at a new address. The
+# scan runs at boot, three minutes into the boot, and then every twelve hours.
+# On 2026-12-13 and again on 2026-12-20 the Core 3 was not on the network yet
+# three minutes into the boot (it starts slower than the Green, or its circuit
+# came back later), so sensor.c4_ip_watch read `unknown`, the drift sensor
+# stayed off, and the repoint never had anything to act on: the house sat dark
+# for six hours with the self-heal armed and idle.
+#
+# So while either box is down house-wide, look again every five minutes. The
+# scan is 254 UDP datagrams on the LAN and a read of /proc/net/arp: it sends
+# nothing to the Control4 cloud and changes nothing. The moment the box shows
+# up at a new address the drift sensor turns on and the repoint above takes it
+# from there on its own thirty-minute hold; if it shows up at the old address
+# nothing happens, which is right. A house that is up never scans here.
+#
+# It only ever refreshes four sensors, so it is not behind any brake, but it
+# rides the kill switch like everything else that acts.
+automation manual_c4_keep_looking:
+  - alias: Self-heal — keep looking for a box that is down
+    id: c4_keep_looking
+    description: >-
+      While 80%+ of the Control4 entities or of the CoolMaster units are
+      unavailable, refresh the address sensors every five minutes, so a Core 3
+      or bridge that comes onto the network late is still seen and the repoint
+      automations can act. Reads only; changes nothing.
+    mode: single
+    max_exceeded: silent
+    trigger:
+      - trigger: time_pattern
+        minutes: "/5"
+    condition:
+      - condition: state
+        entity_id: input_boolean.c4_self_heal
+        state: "on"
+      # The same two populations and the same 80% line the repoints use.
+      - condition: template
+        value_template: >-
+          {% set c4 = integration_entities('control4_core3_000FFF9F3B44') %}
+          {% set cm = states.climate | map(attribute='entity_id') | select('match', 'climate\.l1_') | list %}
+          {{ (c4 | count > 0
+              and (c4 | select('is_state','unavailable') | list | count) / (c4 | count) >= 0.8)
+             or (cm | count > 0
+              and (cm | select('is_state','unavailable') | list | count) / (cm | count) >= 0.8) }}
+    action:
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - sensor.c4_ip_watch
+            - sensor.c4_configured_host
             - sensor.cm_ip_watch
             - sensor.cm_configured_host

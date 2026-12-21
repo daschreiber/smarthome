@@ -3791,9 +3791,19 @@ file was still there after the reboot of 12-20):
   Middle `art` 3.5 s, **Right `set` in 5.6 s**, then `art` when asked
   again.
 
-**Not proven: the key road on a real set.** It needs a set on its menu
-(Home on Dining Right's remote); that test has not been made. The road is
-proven only against the stand-in library.
+**Not proven: the key road on a real set.** The owner pressed Home on
+Dining Right's remote on 12-21 (time not given) and afterwards reported
+"It's showing my art now". By the time that press was known here (04:21
+UTC) the set already answered `art` (3.5 s and 2.2 s, nothing sent), so no
+run was made on a set known to be on its menu. The only run that found
+Right out of art is the one at 04:18:43: the Art API answered at once and
+took the switch (`set`, 5.6 s), and no key was needed. Whether the Home
+press came before that run is not known. The 12-18 case — art query
+silent on a powered set — has not recurred, and the key road is proven
+only against the stand-in library.
+
+Second four-set run, 04:21 UTC: `art` four times, 3.5 s each, all four
+`PowerState: on` (the Lounge TV had come on by then).
 
 **Found on 12-21 and not changed.**
 

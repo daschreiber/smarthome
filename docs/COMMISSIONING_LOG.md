@@ -3938,3 +3938,32 @@ The key itself has never fired for these two: the state it guards against
 (`standby` ten seconds after the packets) was not produced. If one of them
 is off rather than in standby and ignores the packets, the probe reads
 `unreachable` and no key is sent.
+
+## 2026-12-21 — Gym TV: the off now follows the lights within three seconds
+
+Owner: the Gym TV does not go off when the gym lights go off.
+
+**It did, late.** Owner switched the lights off at 06:00:14 UTC; Home
+Assistant read the TV off at 06:00:23 and the set (QE55Q60D, 10.0.0.23)
+answered `PowerState: standby`. The owner saw the screen still on in those
+nine seconds, then confirmed it off. The app's follower acts on its 30 s
+tick, so the gap runs to about 40 s (20 s on 12-17), and it does nothing
+while the app's link to the house is down.
+
+**Added** in Home Assistant (`gym_tv_off_with_lights`, copy in
+`ha/gym_tv_off.yaml`, no restart): on the lights changing on -> off, if the
+TV reads on, `media_player.turn_off`. No app change: the follower's own off
+stays as a backstop and finds the TV already off. A double power key would
+need the app to read the TV in the milliseconds between the lights' change
+and this automation's call.
+
+**Test** (lights and TV switched on from Home Assistant, then lights off):
+lights off 06:04:41.65, automation ran 06:04:41.65, TV state off
+06:04:42.17, set `standby` by 06:04:44. Still off at 06:05:37, after the
+app's next tick. One run.
+
+**Seen in passing, not fixed.** The on half is slow or dead: lights on at
+04:26:35, TV on at 04:37:53. The Gym TV has no wake automation and the
+SmartThings wake is refused; a KEY_POWER through `remote.gym_gym_tv` woke
+it from standby in seven seconds. The app's pause switch does not pause the
+new automation.

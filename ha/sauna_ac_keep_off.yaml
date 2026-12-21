@@ -1,0 +1,35 @@
+# The Sauna room's A/C is faulty and must never run (owner, 2026-12-17 and
+# 2026-12-21). A copy, for the record, of an automation kept in
+# /config/automations.yaml on the Green (id sauna_ac_keep_off). To restore
+# it, paste into Settings -> Automations -> Edit in YAML.
+#
+# Local to Home Assistant, so it holds when the app or the internet is down.
+# The app refuses every command for this device except off (lib/retired.ts)
+# and its own watcher switches it off within 30 s (lib/retiredwatch.ts).
+# Neither this nor the app can stop the unit starting: both switch it off
+# after it reads on. Only isolating the unit's power does that.
+
+- id: sauna_ac_keep_off
+  alias: "Sauna room A/C: retired, switch it off whenever it reads on"
+  mode: queued
+  max: 3
+  triggers:
+    - trigger: state
+      entity_id: [climate.ac_heating_a_c_sauna, climate.l1_103]
+      not_to: ["off", unavailable, unknown]
+    - trigger: homeassistant
+      event: start
+    - trigger: time_pattern
+      minutes: "/5"
+  conditions:
+    - condition: template
+      value_template: >-
+        {{ ['climate.ac_heating_a_c_sauna','climate.l1_103']
+           | reject('is_state','off') | reject('is_state','unavailable')
+           | reject('is_state','unknown') | list | count > 0 }}
+  actions:
+    - action: climate.turn_off
+      target:
+        entity_id: >-
+          {{ ['climate.ac_heating_a_c_sauna','climate.l1_103']
+             | reject('is_state','unavailable') | reject('is_state','unknown') | list }}

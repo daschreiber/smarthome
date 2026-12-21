@@ -3867,3 +3867,27 @@ key woke the set after eight hours of standby in the immediate repair, but
 through a manual call, not the automation. Dining Right has a single Wi-Fi
 MAC too and woke by packet today; it has no key fallback. The relay still
 reads `art` from a set in standby. Nobody has confirmed the screen by eye.
+
+## 2026-12-21 — Sauna room A/C: a second, local guard; the follower is confirmed gone
+
+Owner: "I don't want under any circumstances the air conditioning in the
+sauna room to go on, either automatically or manually. It's faulty."
+
+- **The follower is gone** since 12-17: no `saunawatch` in `web/src`. Its
+  leftover settings (`SAUNAWATCH_PATH`, `SAUNA_AC_TEMP`, `SAUNA_AC_FAN`)
+  are now removed from `web/.env.example` and `docs/DEPLOY_RAILWAY.md`.
+  Pull request 165, an older removal of the same follower, conflicts with
+  main and is superseded.
+- **History:** neither `climate.ac_heating_a_c_sauna` nor `climate.l1_103`
+  has read anything but off (or unavailable) since 2026-12-17 07:05 UTC.
+- **New, in Home Assistant** (`sauna_ac_keep_off`, copy in
+  `ha/sauna_ac_keep_off.yaml`, no restart): whenever either entity reads
+  anything but off, switch both off; also checked at start and every five
+  minutes. The app's watcher needs the app and its link to the house; this
+  one does not.
+- **Tested:** forced run on the unit while off finished without error and
+  both entities still read off. The real path (the unit reading on) was
+  not tested: that would mean switching a faulty unit on.
+- **Limit:** the app, and now Home Assistant, switch the unit off after it
+  reads on. A press on its wall controller still starts it for the seconds
+  that takes. Only isolating its power stops that.

@@ -93,6 +93,8 @@ shell_command:
   frame_power_dining_right: 'python3 /config/frame_art.py "Right 32" --power'
   frame_power_dining_left: 'python3 /config/frame_art.py "Left 32" --power'
   frame_power_dining_middle: 'python3 /config/frame_art.py "Middle 32" --power'
+  # The Gym TV (not a Frame; the same read-only power probe, 2026-12-21).
+  frame_power_gym: 'python3 /config/frame_art.py "QE55Q60D" --power'
   frame_art_dining_left: 'python3 /config/frame_art.py "Left 32"'
   frame_art_dining_middle: 'python3 /config/frame_art.py "Middle 32"'
   frame_art_dining_right: 'python3 /config/frame_art.py "Right 32"'

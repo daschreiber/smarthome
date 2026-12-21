@@ -1,0 +1,58 @@
+# Gym TV: on when the gym lights come on. A copy, for the record, of an
+# automation kept in /config/automations.yaml on the Green (id
+# gym_tv_on_with_lights). To restore it, paste into Settings ->
+# Automations -> Edit in YAML. It needs shell_command.frame_power_gym
+# (artframes_keypad.yaml).
+#
+# The app's gym follower (web/src/lib/gymwatch.ts) sends turn_on on its
+# 30 s tick, but the set has no working network wake: on 2026-12-21 the
+# lights came on at 06:26 and the TV at 06:37 house time. A short KEY_POWER
+# through Home Assistant wakes it from standby in about four seconds.
+#
+# The key goes out only when the set itself answers "standby" (its own
+# PowerState on port 8001, read by frame_art.py --power): a power key at a
+# set that is on would switch it off, and a set that does not answer gets
+# nothing. Then, as the follower does on a TV it woke, the Apple TV app is
+# opened once the TV reads on and the lights are still on. The follower's
+# own on is left in place; by its tick the TV is on and it opens nothing.
+# The app's pause switch does NOT pause this; disable the automation here.
+# A key sent within about ten seconds of the set going off is ignored by
+# the set (seen 2026-12-21), so lights off and straight on again can leave
+# the TV off.
+
+- id: gym_tv_on_with_lights
+  alias: "Gym TV: on when the gym lights come on"
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: light.knx_dimmer_gym_lights
+      from: "off"
+      to: "on"
+  actions:
+    - action: shell_command.frame_power_gym
+      response_variable: power
+    - if:
+        - condition: template
+          value_template: "{{ (power.stdout | default('')) | trim == 'standby' }}"
+        - condition: state
+          entity_id: light.knx_dimmer_gym_lights
+          state: "on"
+      then:
+        - action: remote.send_command
+          target: { entity_id: remote.gym_gym_tv }
+          data: { command: [KEY_POWER] }
+        - wait_template: "{{ is_state('media_player.gym_gym_tv', 'on') }}"
+          timeout: { seconds: 60 }
+          continue_on_timeout: false
+        - delay: { seconds: 3 }
+        - condition: state
+          entity_id: light.knx_dimmer_gym_lights
+          state: "on"
+        - condition: state
+          entity_id: media_player.gym_gym_tv
+          state: "on"
+        - action: media_player.play_media
+          target: { entity_id: media_player.gym_gym_tv }
+          data: { media_content_type: app, media_content_id: "3201807016597" }
+    - delay: { seconds: 20 }

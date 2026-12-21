@@ -73,6 +73,12 @@ kept in Home Assistant's own automations file). The app's gym follower acts
 on a 30 s tick; this switches the TV off at once when the gym lights go
 from on to off, if the TV reads on.
 
+**Gym TV on with the lights** (`gym_tv_on.yaml`, likewise a copy). The set
+ignores the network wake, so when the gym lights go from off to on Home
+Assistant asks the set its power state (`frame_art.py --power`) and sends
+one short KEY_POWER only if it says `standby`, then opens the Apple TV app
+once the TV reads on. The app's pause switch pauses neither gym automation.
+
 **Waking the Frames** (`frames_wake.yaml`, a copy of five automations kept
 in Home Assistant's own automations file). Each floor-6 Frame's turn_on
 sends Wake-on-LAN packets. The Lounge TV and Dining Right, both on Wi-Fi

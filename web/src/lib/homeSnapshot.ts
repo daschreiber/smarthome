@@ -13,7 +13,7 @@ import { deviceUnreachable, entityUnreachable } from "./reachability";
 import { levelEntityId, levelFromState, levelPowerState } from "./floorLevel";
 import { roomReadings } from "./roomSensors";
 import { powerStatus } from "./powerwatch";
-import { generatorStatus } from "./generator";
+import { generatorStatus, type GeneratorStatus } from "./generator";
 
 /**
  * Full visible-device snapshot joined with live HA state — the one truth
@@ -36,6 +36,12 @@ const strListAttr = (v: unknown): string[] | null =>
 function unverifiedPatch(deviceId: string, liveState?: string): { unverifiedAt?: string } {
   const u = unverifiedFor(deviceId, liveState);
   return u ? { unverifiedAt: u.ts } : {};
+}
+
+/** The generator reading, and whether this caller may command it right now (app/api/generator). */
+function generatorForRole(role: Role): GeneratorStatus {
+  const st = generatorStatus();
+  return { ...st, control: canOperateLocks(role) && !st.stale && !!st.reading?.controllable };
 }
 
 export async function homeSnapshot(role: Role) {
@@ -479,7 +485,7 @@ export async function homeSnapshot(role: Role) {
     // Grid or generator, as inferred by lib/powerwatch.
     power: powerStatus(),
     // The generator's own controller, read through Datakom's cloud (lib/generator).
-    generator: generatorStatus(),
+    generator: generatorForRole(role),
     coverStateTrusted: process.env.COVER_STATE_TRUSTED === "1",
   };
 }

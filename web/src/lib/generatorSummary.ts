@@ -21,13 +21,16 @@ export function generatorSummary(
   if (r.fuelPercent != null) facts.push(`fuel ${Math.round(r.fuelPercent)}%`);
   if (r.batteryVolts != null) facts.push(`battery ${r.batteryVolts.toFixed(1)} V`);
   if (r.runHours != null) facts.push(`${Math.round(r.runHours)} h run`);
+  if (r.hoursToService != null) facts.push(`service in ${Math.round(r.hoursToService)} h`);
   const detail = facts.join(" · ");
 
   if (g.stale) {
     return { headline: `no reading since ${clock(r.at)}`, detail: detail ? `last known: ${detail}` : "", running: false, attention: true };
   }
   const trouble = r.condition === "alarm" ? "alarm" : r.condition === "warning" ? "warning" : r.condition === "caution" ? "caution" : null;
-  const state = r.engineRunning === true ? "running" : r.engineRunning === false ? "standing by" : "state unknown";
+  // The controller's own step, when it is doing something: "cranking", "on load", "cooling down".
+  const step = r.stateCode ? r.state : null;
+  const state = step ?? (r.engineRunning === true ? "running" : r.engineRunning === false ? "standing by" : "state unknown");
   // Auto is the only mode in which it starts by itself in a power cut.
   const notAuto = r.mode !== null && r.mode !== "auto" && r.engineRunning !== true;
   return {

@@ -19,9 +19,15 @@ import { readJsonFile, writeJsonFile } from "./store";
  *   -> devx_pump   start the feed
  *   <- binary      one frame per device, about once a minute
  *
- * READ-ONLY. This file never sends `dev_click`, the message behind the
- * page's Stop / Auto / Run / Test buttons. Starting and stopping the
- * generator is a separate, guarded step that is not built.
+ * COMMANDS. The page's Run / Auto / Stop buttons are one message,
+ * `dev_click`, and `sendGeneratorCommand` is the only place that sends it —
+ * for those three buttons, on a controller type whose button codes are
+ * known, with a fresh reading in hand, and never twice within five
+ * seconds. Who may call it, the confirm and the password check live in the
+ * route (app/api/generator), on the front-door lock's security tier. It is
+ * not a registry device, so scenes, automations, the assistant and the
+ * connector cannot reach it. Test, and the mains/genset contactor
+ * switches the page also offers, are not sent by anything here.
  *
  * - It is Datakom's private interface and can change without notice. Every
  *   step that does not look as expected ends the connection and is logged;
@@ -58,6 +64,13 @@ export interface GeneratorReading {
   mainsLight: boolean;
   gensetLight: boolean;
   mode: GeneratorMode | null;
+  /** The controller's own sequence step: 0 at rest … 13 on load … 22 cooldown; null if unknown. */
+  stateCode: number | null;
+  state: string | null;
+  /** This controller type's button codes are known, so it can be commanded. */
+  controllable: boolean;
+  /** Engine starts counted by the controller. */
+  starts: number | null;
   rpm: number | null;
   gensetVolts: number | null;
   batteryVolts: number | null;
@@ -96,8 +109,13 @@ const AT = { did: 4, clr: 40, sid: 41, sidLen: 23, leds: 76, packet: 196 };
  * still yields its lights, mode and condition.
  */
 type Field = readonly [offset: number, bytes: 2 | 4, divisor: number];
-const MODELS: Record<string, Record<"gensetVolts" | "rpm" | "batteryVolts" | "fuelPercent" | "runHours" | "hoursToService", Field>> = {
+const MODELS: Record<string, Record<
+  "mode" | "state" | "starts" | "gensetVolts" | "rpm" | "batteryVolts" | "fuelPercent" | "runHours" | "hoursToService", Field
+>> = {
   DK0CD500: {
+    mode: [103, 2, 1],
+    state: [105, 2, 1],
+    starts: [503, 4, 1],
     gensetVolts: [181, 4, 10],
     rpm: [237, 2, 1],
     batteryVolts: [239, 2, 100],
@@ -106,6 +124,31 @@ const MODELS: Record<string, Record<"gensetVolts" | "rpm" | "batteryVolts" | "fu
     hoursToService: [515, 4, 100],
   },
 };
+
+/** The controller's mode word (the page's GensetModes). */
+const MODE_BY_CODE: Record<number, GeneratorMode> = { 1: "stop", 2: "run", 4: "auto", 8: "test" };
+/** The controller's sequence step (the page's GensetState). */
+const STATES = [
+  "at rest", "start delay", "preheating", "oil pressure present", "crank rest", "cranking", "idling",
+  "warming up", "running off load", "synchronising to mains", "taking load", "closing genset breaker",
+  "genset breaker timeout", "on load", "peak lopping", "exporting power", "load sharing",
+  "synchronising back to mains", "shedding load", "closing mains breaker", "mains breaker timeout",
+  "stopping after cooldown", "cooling down", "idling to stop", "immediate stop", "stopping",
+  "waiting to transfer to genset", "waiting to transfer to mains",
+];
+/** Steps in which the engine is turning: idling (6) through idling-to-stop (23). */
+const turning = (code: number | null) => code !== null && code >= 6 && code <= 23;
+
+/**
+ * The page's button codes, by the controller type word in the packet. Only
+ * a type listed here can be commanded. 53762 is this house's D-500: the
+ * page draws Test, Run, Stop, Auto for it and sends BT, BR, BS, BA.
+ */
+export type GeneratorAction = "run" | "auto" | "stop";
+const BUTTONS: Record<number, Record<GeneratorAction, string>> = {
+  53762: { run: "BR", auto: "BA", stop: "BS" },
+};
+const TYPE_AT = 9;
 
 const CONDITIONS: Record<number, GeneratorCondition> = { 1: "normal", 2: "running", 3: "caution", 4: "warning", 5: "alarm" };
 
@@ -138,15 +181,27 @@ export function decodeFrame(buf: Uint8Array, now: number): GeneratorReading | nu
   const rpm = num("rpm");
   const gensetVolts = num("gensetVolts");
   const condition = CONDITIONS[buf[AT.clr]] ?? "silent";
+  // The mode word where the packet is understood; the button lights otherwise.
+  const modeCode = num("mode");
   const mode: GeneratorMode | null =
-    light(buf, 22) ? "stop" : light(buf, 16) ? "test" : light(buf, 18) ? "run" : light(buf, 20) ? "auto" : null;
+    (modeCode !== null ? MODE_BY_CODE[modeCode] : undefined) ??
+    (light(buf, 22) ? "stop" : light(buf, 16) ? "test" : light(buf, 18) ? "run" : light(buf, 20) ? "auto" : null);
+  const stateCode = num("state");
+  const deviceType = view.getUint16(AT.packet + TYPE_AT, true);
   return {
     at: new Date(now).toISOString(),
     deviceId, name, model, condition,
-    engineRunning: map ? (rpm ?? 0) > 0 || (gensetVolts ?? 0) > 50 : condition === "running" ? true : null,
+    engineRunning: map
+      ? (rpm ?? 0) > 0 || (gensetVolts ?? 0) > 50 || turning(stateCode)
+      : condition === "running" ? true : null,
     mainsLight: light(buf, 24),
     gensetLight: light(buf, 14),
-    mode, rpm, gensetVolts,
+    mode,
+    stateCode,
+    state: stateCode !== null ? STATES[stateCode] ?? null : null,
+    controllable: !!map && deviceType in BUTTONS,
+    starts: num("starts"),
+    rpm, gensetVolts,
     batteryVolts: num("batteryVolts"),
     fuelPercent: num("fuelPercent"),
     runHours: num("runHours"),
@@ -172,6 +227,8 @@ export interface GeneratorStatus {
   reading: GeneratorReading | null;
   /** The reading is older than STALE_MS (or there is none): the link is down. */
   stale: boolean;
+  /** Set by the home snapshot: this caller may command it, and it can be commanded now. */
+  control?: boolean;
 }
 
 /** What the app shows. Never throws. */
@@ -207,6 +264,13 @@ interface Link {
   lastAttemptAt: number;
   refusedUntil: number;
   warned: boolean;
+  /** The latest frame, in memory, for confirming a command. */
+  reading: GeneratorReading | null;
+  /** The controller type word of that frame: picks the button codes. */
+  deviceType: number;
+  lastCommandAt: number;
+  /** The server's latest complaint, if any. */
+  lastError: { at: number; text: string } | null;
 }
 
 const LINK = Symbol.for("smarthome.generator.link");
@@ -214,7 +278,10 @@ type GlobalWithLink = typeof globalThis & { [LINK]?: Link };
 
 function link(): Link {
   const g = globalThis as GlobalWithLink;
-  return (g[LINK] ??= { ws: null, openedAt: 0, lastFrameAt: 0, lastAttemptAt: 0, refusedUntil: 0, warned: false });
+  return (g[LINK] ??= {
+    ws: null, openedAt: 0, lastFrameAt: 0, lastAttemptAt: 0, refusedUntil: 0, warned: false,
+    reading: null, deviceType: 0, lastCommandAt: 0, lastError: null,
+  });
 }
 
 function drop(l: Link, why: string): void {
@@ -251,13 +318,21 @@ function connect(l: Link, now: number): void {
   ws.onmessage = (e: MessageEvent) => {
     try {
       if (typeof e.data !== "string") {
-        const reading = decodeFrame(new Uint8Array(e.data as ArrayBuffer), Date.now());
+        const bytes = new Uint8Array(e.data as ArrayBuffer);
+        const reading = decodeFrame(bytes, Date.now());
         if (!reading || (wanted && reading.deviceId !== wanted)) return;
+        if (!l.lastFrameAt) console.log(`[generator] reading ${reading.name || reading.deviceId} (${reading.model}) through Rainbow Scada`);
         l.lastFrameAt = Date.now();
+        l.reading = reading;
+        l.deviceType = new DataView(bytes.buffer, bytes.byteOffset).getUint16(AT.packet + TYPE_AT, true);
         writeJsonFile(storePath(), reading);
         return;
       }
       const m = JSON.parse(e.data) as Record<string, unknown>;
+      if (typeof m.ErrCode === "number" && m.ErrCode !== 0) {
+        l.lastError = { at: Date.now(), text: String(m.UsrText ?? m.ErrText ?? `error ${m.ErrCode}`) };
+        console.error(`[generator] Rainbow Scada said: ${l.lastError.text} (${m.ErrCode}, ${String(m.Request)})`);
+      }
       switch (m.Request) {
         case "usr_fedai":
           send({
@@ -309,3 +384,81 @@ export async function tickGenerator(now: number = Date.now()): Promise<void> {
   if (now < l.refusedUntil || now - l.lastAttemptAt < RECONNECT_MS) return;
   connect(l, now);
 }
+
+// ---- commands -----------------------------------------------------------
+
+/** The page refuses clicks under 1.7s apart; this is stricter. */
+export const COMMAND_GAP_MS = 5_000;
+/** How long to wait for the controller to report the mode that was asked for. */
+const CONFIRM_MS = 25_000;
+
+const MODE_AFTER: Record<GeneratorAction, GeneratorMode> = { run: "run", auto: "auto", stop: "stop" };
+
+export class GeneratorCommandError extends Error {
+  constructor(message: string, readonly httpStatus: number) {
+    super(message);
+  }
+}
+
+export interface GeneratorCommandResult {
+  /** confirmed = the controller reported the new mode; sent = it did not within the wait. */
+  status: "confirmed" | "sent";
+  mode: GeneratorMode | null;
+  detail?: string;
+}
+
+/**
+ * Press Run, Auto or Stop on the controller, as Datakom's page does. The
+ * only sender of `dev_click`. Refuses rather than commands blind: no live
+ * link, no fresh reading, an unknown controller type, or a press too soon
+ * after the last one. "confirmed" only on the controller's own word.
+ */
+export async function sendGeneratorCommand(
+  action: GeneratorAction,
+  opts: { now?: () => number; confirmMs?: number; pollMs?: number } = {},
+): Promise<GeneratorCommandResult> {
+  const now = opts.now ?? Date.now;
+  if (!generatorConfigured()) throw new GeneratorCommandError("the generator is not set up in this app", 503);
+  const l = link();
+  const ws = l.ws;
+  const reading = l.reading;
+  if (!ws || ws.readyState !== 1 || !reading || now() - Date.parse(reading.at) > STALE_MS) {
+    throw new GeneratorCommandError("no live link to the generator's controller right now — try again in a minute", 503);
+  }
+  const job = BUTTONS[l.deviceType]?.[action];
+  if (!reading.controllable || !job) {
+    throw new GeneratorCommandError("this controller type cannot be commanded from the app", 501);
+  }
+  if (now() - l.lastCommandAt < COMMAND_GAP_MS) {
+    throw new GeneratorCommandError("a command was sent a moment ago — wait a few seconds", 429);
+  }
+  const sentAt = now();
+  l.lastCommandAt = sentAt;
+  ws.send(JSON.stringify({ Request: "dev_click", did: reading.deviceId, cls: "CTRL", job }));
+  console.log(`[generator] sent ${action} (${job}) to device ${reading.deviceId}`);
+
+  const want = MODE_AFTER[action];
+  const deadline = sentAt + (opts.confirmMs ?? CONFIRM_MS);
+  for (;;) {
+    const r = l.reading;
+    if (r && Date.parse(r.at) > sentAt && r.mode === want) return { status: "confirmed", mode: r.mode };
+    if (l.lastError && l.lastError.at >= sentAt) {
+      throw new GeneratorCommandError(`the generator's service refused: ${l.lastError.text}`, 502);
+    }
+    if (now() >= deadline) break;
+    await new Promise((res) => setTimeout(res, opts.pollMs ?? 500));
+  }
+  return {
+    status: "sent",
+    mode: l.reading?.mode ?? null,
+    detail: "the controller has not reported the new mode yet",
+  };
+}
+
+/** Tests only: stand in for the live link. */
+export function _setLinkForTests(patch: Partial<Link> | null): void {
+  const g = globalThis as GlobalWithLink;
+  if (patch === null) delete g[LINK];
+  else Object.assign(link(), patch);
+}
+

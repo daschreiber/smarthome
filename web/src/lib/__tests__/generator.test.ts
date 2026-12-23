@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  ENGINE_FRESH_MS, STALE_MS, decodeFrame, engineRunningNow, generatorStatus, solveChallenge, type GeneratorReading,
+  ENGINE_FRESH_MS, STALE_MS, _setLinkForTests, decodeFrame, engineRunningNow, generatorStatus, sendGeneratorCommand,
+  solveChallenge, type GeneratorReading,
 } from "../generator";
 import { generatorSummary } from "../generatorSummary";
 
@@ -67,6 +68,7 @@ describe("decodeFrame", () => {
       at: new Date(T0).toISOString(),
       deviceId: 12945, name: "Daniel Schreiber", model: "DK0CD500",
       condition: "normal", engineRunning: false, mainsLight: true, gensetLight: false, mode: "auto",
+      stateCode: 0, state: "at rest", controllable: true, starts: 75,
       rpm: 0, gensetVolts: 0, batteryVolts: 13.43, fuelPercent: 28.9, runHours: 33.46, hoursToService: 230.21,
     } satisfies GeneratorReading);
   });
@@ -74,16 +76,22 @@ describe("decodeFrame", () => {
     const r = decodeFrame(frame({ packet: runningPacket(), clr: 2, leds: [0, 0x50, 16, 0, 0, 0, 0, 0] }), T0);
     expect(r).toMatchObject({ engineRunning: true, condition: "running", rpm: 1500, gensetVolts: 230, gensetLight: true, mainsLight: false });
   });
-  it("the mode lights: stop wins, then test, run, auto", () => {
-    expect(decodeFrame(frame({ leds: [0, 0, 0x40, 0, 0, 0, 0, 0] }), T0)?.mode).toBe("stop");
-    expect(decodeFrame(frame({ leds: [0, 0, 0x01, 0, 0, 0, 0, 0] }), T0)?.mode).toBe("test");
-    expect(decodeFrame(frame({ leds: [0, 0, 0x04, 0, 0, 0, 0, 0] }), T0)?.mode).toBe("run");
-    expect(decodeFrame(frame({ leds: [0, 0, 0, 0, 0, 0, 0, 0] }), T0)?.mode).toBeNull();
+  it("where the packet is not understood, the mode comes from the button lights: stop, then test, run, auto", () => {
+    const other = Buffer.from(PACKET, "hex");
+    other.write("DK0ED700", 0, "latin1");
+    const mode = (leds: number[]) => decodeFrame(frame({ packet: other, leds }), T0)?.mode;
+    expect(mode([0, 0, 0x40, 0, 0, 0, 0, 0])).toBe("stop");
+    expect(mode([0, 0, 0x01, 0, 0, 0, 0, 0])).toBe("test");
+    expect(mode([0, 0, 0x04, 0, 0, 0, 0, 0])).toBe("run");
+    expect(mode([0, 0, 0x10, 0, 0, 0, 0, 0])).toBe("auto");
+    expect(mode([0, 0, 0, 0, 0, 0, 0, 0])).toBeNull();
   });
   it("a model it has no map for still yields lights and condition, and no opinion on the engine", () => {
     const p = Buffer.from(PACKET, "hex");
     p.write("DK0ED700", 0, "latin1");
-    expect(decodeFrame(frame({ packet: p }), T0)).toMatchObject({ model: "DK0ED700", engineRunning: null, rpm: null, fuelPercent: null, mode: "auto" });
+    expect(decodeFrame(frame({ packet: p }), T0)).toMatchObject({
+      model: "DK0ED700", engineRunning: null, rpm: null, fuelPercent: null, mode: "auto", controllable: false, state: null,
+    });
   });
   it("anything that is not a device frame is ignored", () => {
     expect(decodeFrame(frame({ tag: "YAWG" }), T0)).toBeNull();
@@ -124,7 +132,7 @@ describe("generatorSummary", () => {
 
   it("standing by in Auto", () => {
     expect(generatorSummary(st({}), clock)).toEqual({
-      headline: "standing by", detail: "Auto · fuel 29% · battery 13.4 V · 33 h run", running: false, attention: false,
+      headline: "standing by", detail: "Auto · fuel 29% · battery 13.4 V · 33 h run · service in 230 h", running: false, attention: false,
     });
   });
   it("running", () => {
@@ -143,5 +151,90 @@ describe("generatorSummary", () => {
   });
   it("configured, nothing received", () => {
     expect(generatorSummary({ configured: true, reading: null, stale: true }, clock)).toMatchObject({ headline: "no reading yet", attention: true });
+  });
+});
+
+describe("mode, step and what can be commanded", () => {
+  it("the real packet: Auto, at rest, 75 starts, a type whose buttons are known", () => {
+    expect(decodeFrame(frame(), T0)).toMatchObject({ mode: "auto", stateCode: 0, state: "at rest", starts: 75, controllable: true });
+  });
+  it("the mode word beats the button lights", () => {
+    const p = Buffer.from(PACKET, "hex");
+    p.writeInt16LE(1, 103);
+    expect(decodeFrame(frame({ packet: p }), T0)?.mode).toBe("stop");
+  });
+  it("a step with the engine turning counts as running even before RPM shows", () => {
+    const p = Buffer.from(PACKET, "hex");
+    p.writeInt16LE(13, 105);
+    const r = decodeFrame(frame({ packet: p }), T0);
+    expect(r).toMatchObject({ engineRunning: true, state: "on load" });
+    expect(generatorSummary({ configured: true, reading: r, stale: false })?.headline).toBe("on load");
+  });
+  it("cranking is not yet running", () => {
+    const p = Buffer.from(PACKET, "hex");
+    p.writeInt16LE(5, 105);
+    expect(decodeFrame(frame({ packet: p }), T0)).toMatchObject({ engineRunning: false, state: "cranking" });
+  });
+  it("another controller type is read but not commandable", () => {
+    const p = Buffer.from(PACKET, "hex");
+    p.writeUInt16LE(53505, 9);
+    expect(decodeFrame(frame({ packet: p }), T0)?.controllable).toBe(false);
+  });
+});
+
+describe("sendGeneratorCommand", () => {
+  const sent: string[] = [];
+  const ws = { readyState: 1, send: (s: string) => { sent.push(s); } } as unknown as WebSocket;
+  const fresh = () => ({ ...(decodeFrame(frame(), Date.now()) as GeneratorReading) });
+  const quick = { confirmMs: 40, pollMs: 5 };
+
+  beforeEach(() => {
+    sent.length = 0;
+    _setLinkForTests(null);
+    _setLinkForTests({ ws, reading: fresh(), deviceType: 53762, lastCommandAt: 0, lastError: null });
+  });
+
+  it("presses the page's own button code, once, for this device", async () => {
+    const r = await sendGeneratorCommand("auto", quick);
+    expect(sent).toEqual([JSON.stringify({ Request: "dev_click", did: 12945, cls: "CTRL", job: "BA" })]);
+    // Already in Auto, but only a frame newer than the press confirms.
+    expect(r.status).toBe("sent");
+  });
+  it("Run is BR and Stop is BS", async () => {
+    await sendGeneratorCommand("run", quick);
+    _setLinkForTests({ lastCommandAt: 0 });
+    await sendGeneratorCommand("stop", quick);
+    expect(sent.map((s) => JSON.parse(s).job)).toEqual(["BR", "BS"]);
+  });
+  it("confirmed only when a later frame shows the mode asked for", async () => {
+    const p = sendGeneratorCommand("stop", { confirmMs: 500, pollMs: 5 });
+    setTimeout(() => _setLinkForTests({ reading: { ...fresh(), at: new Date(Date.now() + 1000).toISOString(), mode: "stop" } }), 20);
+    expect(await p).toEqual({ status: "confirmed", mode: "stop" });
+  });
+  it("a second press within five seconds is refused, and nothing is sent", async () => {
+    await sendGeneratorCommand("auto", quick);
+    await expect(sendGeneratorCommand("stop", quick)).rejects.toMatchObject({ httpStatus: 429 });
+    expect(sent).toHaveLength(1);
+  });
+  it("no live link, or a stale reading: refused, nothing sent", async () => {
+    _setLinkForTests({ ws: null });
+    await expect(sendGeneratorCommand("run", quick)).rejects.toMatchObject({ httpStatus: 503 });
+    _setLinkForTests({ ws, reading: { ...fresh(), at: new Date(Date.now() - STALE_MS - 1000).toISOString() } });
+    await expect(sendGeneratorCommand("run", quick)).rejects.toMatchObject({ httpStatus: 503 });
+    expect(sent).toHaveLength(0);
+  });
+  it("a controller type with no known buttons: refused, nothing sent", async () => {
+    _setLinkForTests({ deviceType: 53505 });
+    await expect(sendGeneratorCommand("run", quick)).rejects.toMatchObject({ httpStatus: 501 });
+    expect(sent).toHaveLength(0);
+  });
+  it("the service's refusal is passed on", async () => {
+    const p = sendGeneratorCommand("run", { confirmMs: 500, pollMs: 5 });
+    setTimeout(() => _setLinkForTests({ lastError: { at: Date.now() + 1000, text: "No permission" } }), 20);
+    await expect(p).rejects.toThrow(/refused: No permission/);
+  });
+  it("not configured: refused", async () => {
+    delete process.env.RAINBOW_USER;
+    await expect(sendGeneratorCommand("auto", quick)).rejects.toMatchObject({ httpStatus: 503 });
   });
 });

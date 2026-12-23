@@ -90,3 +90,14 @@ export const GridIcon = ({ size }: { size?: number }) => (
 export const BoltIcon = ({ size }: { size?: number }) => (
   <I size={size} d={<path d="M13 2 4 14h7l-1 8 9-12h-7z" />} />
 );
+
+/** Generator modes: Run, Stop, and Auto (starts by itself when the mains drop). */
+export const PlayIcon = ({ size }: { size?: number }) => (
+  <I size={size} d={<path d="M7 4.5v15l12-7.5-12-7.5Z" />} />
+);
+export const StopIcon = ({ size }: { size?: number }) => (
+  <I size={size} d={<rect x="5.5" y="5.5" width="13" height="13" rx="2" />} />
+);
+export const AutoIcon = ({ size }: { size?: number }) => (
+  <I size={size} d={<><path d="M20 12a8 8 0 1 1-2.6-5.9" /><path d="M20 4v4.5h-4.5" /></>} />
+);

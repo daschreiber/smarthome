@@ -4,24 +4,37 @@ import { useCallback, useRef, useState } from "react";
 import { generatorSummary } from "@/lib/generatorSummary";
 import type { GeneratorAction, GeneratorStatus } from "@/lib/generator";
 import { appKeyHeaders } from "@/lib/appKey";
-import { BoltIcon } from "./icons";
+import { AutoIcon, BoltIcon, PlayIcon, StopIcon } from "./icons";
 
 /**
  * The generator: what its own controller reports through Datakom's cloud
- * (lib/generator), and — for non-guests, while the link is live — its Run /
- * Auto / Stop, on the front-door lock's security tier: pick one, press and
- * hold, and for Run and Stop give the account password (the server checks
- * it). The card never says a mode changed until the controller says so.
+ * (lib/generator), as a card shaped like the A/C mode card it sits beside
+ * on Home — a title, one line of state, and a Run | Auto | Stop toggle
+ * whose filled segment is the mode the controller reports (owner request,
+ * 2026-12-23).
+ *
+ * Tapping another segment only arms it: the card opens a row with what
+ * that mode means and a press-and-hold, and for Run and Stop the account
+ * password (the server checks it) — the front-door lock's security tier.
+ * The filled segment never moves until the controller says the mode did.
+ * Guests and a stale link get the state with no working toggle.
  * Renders nothing until the Rainbow Scada sign-in is configured.
  */
 const HOLD_MS = 1100;
+const ICONS = { run: PlayIcon, auto: AutoIcon, stop: StopIcon };
 const CHOICES: { action: GeneratorAction; name: string; hold: string; warn?: string }[] = [
   { action: "run", name: "Run", hold: "Hold to start the generator", warn: "Starts the engine now and keeps it running until you choose Auto or Stop." },
   { action: "auto", name: "Auto", hold: "Hold to set Auto" },
   { action: "stop", name: "Stop", hold: "Hold to stop the generator", warn: "In Stop it will not start by itself in a power cut." },
 ];
 
-export default function GeneratorCard({ status }: { status: GeneratorStatus | null | undefined }) {
+export default function GeneratorCard({
+  status, full = false,
+}: {
+  status: GeneratorStatus | null | undefined;
+  /** Systems shows every fact; Home, beside A/C mode, the short line. */
+  full?: boolean;
+}) {
   const [picked, setPicked] = useState<GeneratorAction | null>(null);
   const [fill, setFill] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -93,42 +106,52 @@ export default function GeneratorCard({ status }: { status: GeneratorStatus | nu
 
   const gen = status ? generatorSummary(status) : null;
   if (!gen || !status) return null;
-  const mode = status.reading?.mode ?? null;
+  const r = status.reading;
+  const mode = status.stale ? null : r?.mode ?? null;
+  // Beside A/C mode there is room for one fact; fuel is the one that matters.
+  const short = r && !status.stale
+    ? (r.fuelPercent != null ? `fuel ${Math.round(r.fuelPercent)}%` : null)
+    : gen.detail;
+  const sub = [gen.headline, full ? null : short].filter(Boolean).join(" · ");
 
   return (
-    <div className="dev-block hero" aria-label="Generator">
-      <div className={`dev ${gen.running ? "on" : ""}`}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <span style={{ color: gen.running ? "var(--active)" : gen.attention ? "var(--warn, var(--active))" : "var(--dim)", display: "flex" }}>
-            <BoltIcon size={26} />
-          </span>
-          <div>
-            <div className="nm">Generator</div>
-            <div className={`st ${gen.running ? "on" : ""}`}>{gen.headline}</div>
-            {gen.detail && <div className="st">{gen.detail}</div>}
-          </div>
+    <div className="mode-row gen-row" aria-label="Generator">
+      <div style={{ flex: "1 1 80px", minWidth: 0 }}>
+        <div className="mode-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ color: gen.running ? "var(--active)" : "var(--dim)", display: "flex" }}><BoltIcon size={16} /></span>
+          Generator
         </div>
+        <div className="mode-sub" style={gen.running || gen.attention ? { color: "var(--active)" } : undefined}>{sub}</div>
       </div>
-      {status.control && (
-        <>
-          <div className="slider-row" style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", paddingBottom: 6 }}>
-            <span className="st">Set to</span>
-            {CHOICES.map((c) => (
+      {mode && (
+        <div className="onoff" role="group" aria-label="Generator mode">
+          {CHOICES.map((c) => {
+            const Icon = ICONS[c.action];
+            return (
               <button
                 key={c.action}
-                className="mini-btn"
-                disabled={busy || asking || mode === c.action}
-                aria-pressed={picked === c.action}
-                onClick={() => setPicked(picked === c.action ? null : c.action)}
+                className={picked === c.action ? "picked" : undefined}
+                aria-pressed={mode === c.action}
+                disabled={!status.control || busy || asking}
+                onClick={() => {
+                  if (mode === c.action) return;
+                  setPicked(picked === c.action ? null : c.action);
+                }}
+                style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
               >
-                {c.name}{mode === c.action ? " ✓" : ""}
+                <Icon size={14} />
+                {c.name}
               </button>
-            ))}
-            {picked && !busy && <button className="mini-btn" onClick={cancel}>Cancel</button>}
-          </div>
-          {choice?.warn && !busy && <div className="slider-row"><span className="st">{choice.warn}</span></div>}
-          {asking && choice ? (
-            <div className="slider-row" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            );
+          })}
+        </div>
+      )}
+      {full && gen.detail && <div className="gen-confirm"><div className="mode-sub">{gen.detail}</div></div>}
+      {choice && (
+        <div className="gen-confirm">
+          {choice.warn && !busy && <div className="mode-sub">{choice.warn}</div>}
+          {asking ? (
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               <input
                 type="password"
                 autoFocus
@@ -140,11 +163,13 @@ export default function GeneratorCard({ status }: { status: GeneratorStatus | nu
                 style={{ flex: 1, minWidth: 0 }}
               />
               <button className="mini-btn" disabled={!pw} onClick={submit}>{choice.name}</button>
+              <button className="mini-btn" onClick={cancel}>Cancel</button>
             </div>
-          ) : choice ? (
-            <div className="slider-row">
+          ) : (
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               <button
                 className={`hold-btn ${picked === "auto" ? "" : "armed"}`}
+                style={{ flex: 1 }}
                 disabled={busy}
                 onPointerDown={press}
                 onPointerUp={release}
@@ -153,11 +178,12 @@ export default function GeneratorCard({ status }: { status: GeneratorStatus | nu
                 <span className="fill" style={{ width: `${fill * 100}%` }} />
                 <span className="tx">{busy ? "Working…" : choice.hold}</span>
               </button>
+              {!busy && <button className="mini-btn" onClick={cancel}>Cancel</button>}
             </div>
-          ) : null}
-        </>
+          )}
+        </div>
       )}
-      {note && <div className="slider-row"><span className="st">{note}</span></div>}
+      {note && <div className="gen-confirm"><div className="mode-sub">{note}</div></div>}
     </div>
   );
 }

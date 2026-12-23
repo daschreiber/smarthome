@@ -797,13 +797,6 @@ export default function Page() {
             </div>
           )}
 
-          {/* The generator's own controller, with its Run / Auto / Stop.
-              Always on Home once the sign-in is configured (owner looked for
-              it here, 2026-12-23); the card renders nothing until then. */}
-          {generator?.configured && (
-            <div className="dev-list"><GeneratorCard status={generator} /></div>
-          )}
-
           {favDevices.length > 0 && (
             <>
               <div className="section-label">Favorites</div>
@@ -846,6 +839,7 @@ export default function Page() {
           {/* Whole-floor heat/cool changeover: one floor = one central unit,
               so rooms can't mix modes — this flips the whole selected floor
               via the Control4-derived relay sequence (lib/changeover). */}
+          <div className="mode-pair">
           <div className="mode-row">
             <div>
               <div className="mode-title">A/C mode</div>
@@ -889,6 +883,10 @@ export default function Page() {
                 </button>
               ))}
             </div>
+          </div>
+          {/* The generator's own controller, beside A/C mode: the same card
+              shape, its toggle filled at the mode the controller reports. */}
+          {generator?.configured && <GeneratorCard status={generator} />}
           </div>
 
           {devices.length === 0 && !error ? (

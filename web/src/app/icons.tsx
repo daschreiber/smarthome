@@ -86,3 +86,7 @@ export const MapIcon = ({ size }: { size?: number }) => (
 export const GridIcon = ({ size }: { size?: number }) => (
   <I size={size} d={<><rect x="4" y="4" width="6.8" height="6.8" rx="1.4" /><rect x="13.2" y="4" width="6.8" height="6.8" rx="1.4" /><rect x="4" y="13.2" width="6.8" height="6.8" rx="1.4" /><rect x="13.2" y="13.2" width="6.8" height="6.8" rx="1.4" /></>} />
 );
+
+export const BoltIcon = ({ size }: { size?: number }) => (
+  <I size={size} d={<path d="M13 2 4 14h7l-1 8 9-12h-7z" />} />
+);

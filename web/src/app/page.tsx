@@ -11,6 +11,9 @@ import { systemSummary } from "@/lib/systemSummary";
 import { readingText, type RoomReading } from "@/lib/roomReading";
 import ClimateCard from "./ClimateCard";
 import FloorLevelCard from "./FloorLevelCard";
+import GeneratorCard from "./GeneratorCard";
+import { generatorSummary } from "@/lib/generatorSummary";
+import type { GeneratorStatus } from "@/lib/generator";
 import type { HeatLevel } from "@/lib/commandRules";
 
 /**
@@ -330,6 +333,7 @@ export default function Page() {
   const [floorHeating, setFloorHeating] = useState<string[]>([]);
   const [roomSensors, setRoomSensors] = useState<Record<string, RoomReading>>({});
   const [power, setPower] = useState<{ source: "grid" | "generator" | null; since: string | null } | null>(null);
+  const [generator, setGenerator] = useState<GeneratorStatus | null>(null);
   const [floorModes, setFloorModes] = useState<Record<string, FloorModeInfo>>({});
   const [musicNow, setMusicNow] = useState<MusicNow | null>(null);
   // True only when the server vouches for cover state (COVER_STATE_TRUSTED=1
@@ -419,6 +423,7 @@ export default function Page() {
         floorHeatingRooms?: string[];
         roomSensors?: Record<string, RoomReading>;
         power?: { source: "grid" | "generator" | null; since: string | null };
+        generator?: GeneratorStatus;
         floorModes?: Record<string, FloorModeInfo>;
         coverStateTrusted?: boolean;
       };
@@ -440,6 +445,7 @@ export default function Page() {
       setFloorHeating(out.floorHeatingRooms ?? []);
       setRoomSensors(out.roomSensors ?? {});
       setPower(out.power ?? null);
+      setGenerator(out.generator ?? null);
       setFloorModes(out.floorModes ?? {});
       setCoverTrust(out.coverStateTrusted === true);
       setError(null);
@@ -791,6 +797,16 @@ export default function Page() {
               — the air conditioning has no power, so A/C controls won&apos;t do anything until the grid is back.
             </div>
           )}
+
+          {/* The generator's own controller. Home shows it only when there is
+              something to know (running, a fault, not in Auto, or the link
+              down); Systems always shows it. */}
+          {generator && (() => {
+            const g = generatorSummary(generator);
+            return g && (g.running || g.attention) ? (
+              <div className="dev-list"><GeneratorCard status={generator} /></div>
+            ) : null;
+          })()}
 
           {favDevices.length > 0 && (
             <>

@@ -9,6 +9,7 @@ import { tickRetiredwatch } from "./retiredwatch";
 import { tickGymwatch } from "./gymwatch";
 import { tickSteamwatch } from "./steamwatch";
 import { tickPowerwatch } from "./powerwatch";
+import { tickGenerator } from "./generator";
 import { tickLiftwatch } from "./liftwatch";
 import { loadSleepwatch, tickSleepwatch } from "./sleepwatch";
 import { getStates } from "./ha";
@@ -141,6 +142,12 @@ export async function tick(): Promise<void> {
     await tickSteamwatch();
   } catch (err) {
     console.error("[scheduler] steamwatch tick failed:", err);
+  }
+  // Before powerwatch, which asks it whether the engine is running.
+  try {
+    await tickGenerator();
+  } catch (err) {
+    console.error("[scheduler] generator tick failed:", err);
   }
   try {
     await tickPowerwatch();

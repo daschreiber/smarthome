@@ -4,7 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONFIRM_GENERATOR_MS, CONFIRM_GRID_MS, _resetPowerwatchForTests, evaluatePower, loadPowerwatch,
-  powerStatus, savePowerwatch, sourceFromStates, tickPowerwatch, type PowerwatchState,
+  powerStatus, refineSource, savePowerwatch, sourceFromStates, tickPowerwatch, type PowerwatchState,
 } from "../powerwatch";
 
 vi.mock("../audit", () => ({ audit: vi.fn() }));
@@ -86,8 +86,45 @@ describe("evaluatePower", () => {
   });
 });
 
+describe("refineSource — the generator's own controller settles the fingerprint", () => {
+  it("no fresh reading: the fingerprint alone, with its hold", () => {
+    expect(refineSource("generator", true, null)).toEqual({ seen: "generator", sure: false });
+    expect(refineSource("grid", true, null)).toEqual({ seen: "grid", sure: false });
+    expect(refineSource(null, false, null)).toEqual({ seen: null, sure: false });
+  });
+  it("engine stopped and Home Assistant answering is the grid, whatever the A/C gateway says", () => {
+    expect(refineSource("generator", true, false)).toEqual({ seen: "grid", sure: true });
+    expect(refineSource(null, true, false)).toEqual({ seen: "grid", sure: true });
+  });
+  it("engine stopped and Home Assistant unreachable proves nothing", () => {
+    expect(refineSource(null, false, false)).toEqual({ seen: null, sure: false });
+  });
+  it("engine running and the A/C dead is the generator, at once", () => {
+    expect(refineSource("generator", true, true)).toEqual({ seen: "generator", sure: true });
+  });
+  it("engine running while the A/C has power is a test run: still the grid, nothing hurried", () => {
+    expect(refineSource("grid", true, true)).toEqual({ seen: "grid", sure: false });
+    expect(refineSource(null, true, true)).toEqual({ seen: null, sure: false });
+  });
+});
+
+describe("evaluatePower, sure", () => {
+  it("changes on first sight, dated then", () => {
+    const a = evaluatePower("generator", ON_GRID, T0, true);
+    expect(a.changedTo).toBe("generator");
+    expect(a.next).toEqual({ source: "generator", since: iso(T0), pending: null, pendingSince: null });
+  });
+  it("keeps the date of a change already pending", () => {
+    const a = evaluatePower("generator", ON_GRID, T0);
+    expect(evaluatePower("generator", a.next, T0 + 30_000, true).next.since).toBe(iso(T0));
+  });
+  it("no change is still no change", () => {
+    expect(evaluatePower("grid", ON_GRID, T0, true)).toMatchObject({ changedTo: null, next: ON_GRID });
+  });
+});
+
 describe("tickPowerwatch", () => {
-  const run = async (states: never[] | Error, now: number) => {
+  const run = async (states: never[] | Error, now: number, engine: boolean | null = null) => {
     const notify = vi.fn(async (_subject: string, _text: string) => {});
     const notifyHouse = vi.fn(async (_title: string, _message: string) => {});
     const shed = vi.fn(async () => ({ done: ["Gym Underfloor heating"], failed: [] }));
@@ -95,7 +132,7 @@ describe("tickPowerwatch", () => {
     const keep = vi.fn(async () => ({}));
     await tickPowerwatch({
       states: async () => { if (states instanceof Error) throw states; return states; },
-      notify, notifyHouse, shed, restore, keep, now: () => now,
+      notify, notifyHouse, shed, restore, keep, engine: () => engine, now: () => now,
     });
     return { notify, notifyHouse, shed, restore, keep };
   };
@@ -130,6 +167,40 @@ describe("tickPowerwatch", () => {
     savePowerwatch(ON_GEN);
     expect((await run(GENERATOR, T0)).keep).not.toHaveBeenCalled();
     expect((await run(GRID, T0)).keep).not.toHaveBeenCalled(); // not yet confirmed
+  });
+
+  it("engine running and the A/C dead: sheds on the first tick, and says the controller settled it", async () => {
+    savePowerwatch(ON_GRID);
+    const down = await run(GENERATOR, T0, true);
+    expect(down.shed).toHaveBeenCalledTimes(1);
+    expect(down.notify.mock.calls[0][1]).toMatch(/own controller reports its engine running/);
+    expect(powerStatus()).toEqual({ source: "generator", since: iso(T0) });
+  });
+
+  it("engine stopped: back on the grid at once, without waiting for the A/C gateway", async () => {
+    savePowerwatch(ON_GEN);
+    const up = await run(GENERATOR, T0, false);
+    expect(up.restore).toHaveBeenCalledTimes(1);
+    expect(up.notify.mock.calls[0][0]).toMatch(/grid/);
+    expect(up.notify.mock.calls[0][1]).toMatch(/engine has stopped/);
+    expect(powerStatus().source).toBe("grid");
+  });
+
+  it("a broken A/C gateway on grid power no longer reads as the generator", async () => {
+    savePowerwatch(ON_GRID);
+    for (const t of [T0, T0 + CONFIRM_GENERATOR_MS, T0 + 2 * CONFIRM_GENERATOR_MS]) {
+      const r = await run(GENERATOR, t, false);
+      expect(r.shed).not.toHaveBeenCalled();
+      expect(r.notify).not.toHaveBeenCalled();
+    }
+    expect(powerStatus().source).toBe("grid");
+  });
+
+  it("a test run on grid power changes nothing", async () => {
+    savePowerwatch(ON_GRID);
+    const r = await run(GRID, T0, true);
+    expect(r.shed).not.toHaveBeenCalled();
+    expect(powerStatus().source).toBe("grid");
   });
 
   it("Home Assistant unreachable: the source is held, nobody is told", async () => {

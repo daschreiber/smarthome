@@ -6,6 +6,7 @@ import { callService, getStates, type HaState } from "./ha";
 import { notifyAdmins } from "./hawatch";
 import { restoreLoads, shedLoads, shedSummary, type ShedResult } from "./loadshed";
 import { keepLevels } from "./levelkeeper";
+import { engineRunningNow } from "./generator";
 
 /**
  * Grid or generator?
@@ -34,6 +35,22 @@ import { keepLevels } from "./levelkeeper";
  *   baseline when it is "grid"; a first reading of "generator" is reported.
  * - The state is kept on the volume, so a deploy during an outage neither
  *   forgets it nor reports it twice.
+ *
+ * Since 2026-12-23 the generator's own controller can be read
+ * (lib/generator, through Datakom's cloud). It knows whether the engine is
+ * running; it does not measure the grid or the load, and a weekly test run
+ * looks the same to it as an outage. So it does not replace the
+ * fingerprint, it settles it (`refineSource`):
+ *
+ *   engine stopped, Home Assistant answering   →  grid, at once
+ *   engine running, fingerprint says generator →  generator, at once
+ *   engine running, A/C has power              →  grid (a test run)
+ *   no fresh reading                           →  the fingerprint alone
+ *
+ * "At once" skips the confirmation hold. The first line also ends the two
+ * known faults of the fingerprint: a broken A/C gateway on grid power no
+ * longer reads as the generator, and the way back no longer waits for Home
+ * Assistant to reload the gateway.
  */
 
 export const CONFIRM_GENERATOR_MS = 3 * 60_000;
@@ -87,11 +104,27 @@ export function sourceFromStates(states: HaState[]): PowerSource | null {
   return lines.every((s) => s.state === "unavailable") ? "generator" : "grid";
 }
 
-/** Pure decision; all I/O stays in tickPowerwatch. */
+/**
+ * The fingerprint, settled by the generator's controller where it has a
+ * fresh reading. `reachable` = Home Assistant answered this tick, which it
+ * can only do if the house has power from somewhere.
+ */
+export function refineSource(
+  seen: PowerSource | null,
+  reachable: boolean,
+  engineRunning: boolean | null,
+): { seen: PowerSource | null; sure: boolean } {
+  if (engineRunning === null) return { seen, sure: false };
+  if (!engineRunning) return reachable ? { seen: "grid", sure: true } : { seen: null, sure: false };
+  return { seen, sure: seen === "generator" };
+}
+
+/** Pure decision; all I/O stays in tickPowerwatch. `sure` skips the hold. */
 export function evaluatePower(
   seen: PowerSource | null,
   st: PowerwatchState,
   now: number,
+  sure = false,
 ): { changedTo: PowerSource | null; previous: PowerwatchState; next: PowerwatchState } {
   const nowIso = new Date(now).toISOString();
   const none = (next: PowerwatchState) => ({ changedTo: null, previous: st, next });
@@ -99,13 +132,16 @@ export function evaluatePower(
   if (seen === st.source) {
     return none(st.pending ? { ...st, pending: null, pendingSince: null } : st);
   }
-  if (st.pending !== seen || !st.pendingSince) {
-    return none({ ...st, pending: seen, pendingSince: nowIso });
+  const firstSeen = st.pending === seen && st.pendingSince ? st.pendingSince : nowIso;
+  if (!sure) {
+    if (st.pending !== seen || !st.pendingSince) {
+      return none({ ...st, pending: seen, pendingSince: nowIso });
+    }
+    const held = now - Date.parse(st.pendingSince);
+    if (held < (seen === "generator" ? CONFIRM_GENERATOR_MS : CONFIRM_GRID_MS)) return none(st);
   }
-  const held = now - Date.parse(st.pendingSince);
-  if (held < (seen === "generator" ? CONFIRM_GENERATOR_MS : CONFIRM_GRID_MS)) return none(st);
   // Confirmed. The change is dated from when it was first seen.
-  const next: PowerwatchState = { source: seen, since: st.pendingSince, pending: null, pendingSince: null };
+  const next: PowerwatchState = { source: seen, since: firstSeen, pending: null, pendingSince: null };
   // A first-ever "grid" is a baseline, not news.
   const news = st.source !== null || seen === "generator";
   return { changedTo: news ? seen : null, previous: st, next };
@@ -120,6 +156,8 @@ export interface PowerwatchDeps {
   restore: (states: HaState[]) => Promise<ShedResult>;
   /** Floor levels kept through a restart (lib/levelkeeper). */
   keep: (states: HaState[]) => Promise<unknown>;
+  /** Is the generator's engine running, by a fresh reading? null = no opinion (lib/generator). */
+  engine?: (now: number) => boolean | null;
   now: () => number;
 }
 
@@ -131,6 +169,7 @@ const defaultDeps: PowerwatchDeps = {
   shed: shedLoads,
   restore: restoreLoads,
   keep: keepLevels,
+  engine: engineRunningNow,
   now: Date.now,
 };
 
@@ -144,17 +183,26 @@ export async function tickPowerwatch(deps: PowerwatchDeps = defaultDeps): Promis
   if (inFlight) return;
   inFlight = true;
   try {
-    let seen: PowerSource | null = null;
+    let fingerprint: PowerSource | null = null;
+    let reachable = false;
     let states: HaState[] = [];
     try {
       states = await deps.states();
-      seen = sourceFromStates(states);
+      reachable = true;
+      fingerprint = sourceFromStates(states);
     } catch {
       // Unreachable proves nothing: hold the last known source.
     }
     const st = loadPowerwatch();
     const now = deps.now();
-    const { changedTo, next } = evaluatePower(seen, st, now);
+    let engine: boolean | null = null;
+    try {
+      engine = deps.engine?.(now) ?? null;
+    } catch {
+      // No opinion: the fingerprint decides alone.
+    }
+    const { seen, sure } = refineSource(fingerprint, reachable, engine);
+    const { changedTo, next } = evaluatePower(seen, st, now, sure);
     if (next !== st) savePowerwatch(next);
     // Plainly on grid power, nothing in doubt, and no change being handled
     // this tick: put back any floor level a restart reset, and note the rest
@@ -176,7 +224,9 @@ export async function tickPowerwatch(deps: PowerwatchDeps = defaultDeps): Promis
       text =
         `Since about ${at} the air-conditioning system has had no power while the rest of the house is up. ` +
         `That is what the house looks like on the generator, which does not carry the A/C.\n\n` +
-        `This is read from the A/C gateway, not measured: a fault in the gateway alone would look the same.\n\n` +
+        (sure
+          ? `The generator's own controller reports its engine running, which settles it.\n\n`
+          : `This is read from the A/C gateway, not measured: a fault in the gateway alone would look the same.\n\n`) +
         `While it lasts, A/C commands from the app will do nothing. After a power cut the Control4 controller ` +
         `often comes back on a new address; if the lights are unavailable in the app, see ` +
         `docs/OUTAGE_RECOVERY_RUNBOOK.md in the smarthome repo.`;
@@ -184,7 +234,9 @@ export async function tickPowerwatch(deps: PowerwatchDeps = defaultDeps): Promis
       const mins = st.since ? Math.round((Date.parse(next.since ?? "") - Date.parse(st.since)) / 60_000) : null;
       subject = "Home: grid power looks restored";
       text =
-        `The air-conditioning system has power again as of about ${at}` +
+        (engine === false
+          ? `The generator's engine has stopped and the house is up, as of about ${at}`
+          : `The air-conditioning system has power again as of about ${at}`) +
         (st.since && mins != null ? `, after roughly ${mins} minute${mins === 1 ? "" : "s"} on the generator (since ${stamp(Date.parse(st.since))})` : "") +
         `.\n\nAnything that was switched off for the outage can go back on. A/C zones return to whatever they were set to.`;
     }

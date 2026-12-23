@@ -53,6 +53,9 @@ network-scoped, only the login restriction was.
    | `TIMERS_PATH` | `/data/timers.json` — auto-off timer rules |
    | `APP_TZ` | `Asia/Jerusalem` — house timezone for automation schedules (cloud hosts run UTC) |
    | `APP_BASE_URL` | the Railway URL (fill in after step 5; used in reset links) |
+   | `RAINBOW_USER` | the Rainbow Scada username (optional, enables the Generator card; see the 2026-12-23 commissioning entry) |
+   | `RAINBOW_PASSWORD` | the Rainbow Scada password for that user. Datakom has no tokens, so this is the account password itself: keep it only here and in the password manager |
+   | `RAINBOW_DEVICE_ID` | optional — the Rainbow Scada device number, only needed if the account ever holds more than one device |
    | `SAUNA_BASE_URL` | the sauna app's URL (optional, enables the sauna card) |
    | `SAUNA_API_TOKEN` | the sauna app's API token (optional) |
    | `WHITENOISE_VIA_HA` | `1` — the white-noise server runs as an HA add-on on the LAN (the bedroom Yamaha can't play HTTPS, so the stream must be LAN plain-HTTP). Sound control and status ride through HA: `rest_command.whitenoise_set_noise` / `whitenoise_set_volume` and `sensor.white_noise_status`, configured in the Green's `configuration.yaml`. Enables the Master Bedroom noise card without the two vars below |

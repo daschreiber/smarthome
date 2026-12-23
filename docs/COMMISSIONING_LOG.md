@@ -3995,3 +3995,85 @@ by hand eight seconds after the set went off was ignored (set still
 `standby` 20 s later): lights off and straight on again can leave the TV
 off. A wake after a full night's standby is untested. The app's pause
 switch does not pause this automation.
+
+## 2026-12-23 — The generator's controller, read through Datakom's cloud
+
+Owner found that Datakom's phone app ("datakom", Rainbow Scada) shows and
+controls the generator, and asked for it in the app. This entry is the
+read-only half. Starting and stopping from the app is not built.
+
+**What is there.** The controller is a Datakom D-500 (Rainbow Scada model
+code `DK0CD500`, device 12945, site name "Daniel Schreiber"). It is not on
+the house network: nothing on `10.0.0.x` answers on the Modbus port or
+serves a Datakom page. It reports through its own GSM modem to Datakom's
+server, so it keeps reporting when the house internet is down. The same
+account works in a browser at `https://rm.datakom.com.tr`.
+
+**How the app reads it.** Datakom publishes no API. `web/src/lib/generator.ts`
+speaks the protocol the web page speaks, worked out from the page's own
+script: a WebSocket to `wss://rm.datakom.com.tr:464`; the server opens with
+a line of arithmetic whose total goes back at sign-in (parsed, never
+evaluated; anything of another shape is refused); then `usr_login`,
+`devx_list` per folder, `devx_pump` to start the feed. One binary frame per
+device arrives about once a minute (47, 59 and 58 seconds apart when
+watched). The field offsets come from Datakom's definition file for the
+model, `/def/DK_DEVM_datakom_DK0CD500.json`.
+
+- One connection, kept up from the scheduler tick; the latest reading is on
+  the volume (`/data/generator.json`).
+- Read-only: the file never sends `dev_click`, the message behind the
+  page's Stop / Auto / Run / Test buttons.
+- A refused sign-in is not retried for fifteen minutes. No frame for five
+  minutes drops the connection and starts again.
+- Sign-in: `RAINBOW_USER` and the matching password variable on Railway
+  (`docs/DEPLOY_RAILWAY.md`). Without them the app shows nothing and
+  behaves exactly as before.
+
+**Where it shows.** A Generator card on Systems, always; on Home only when
+there is something to know (running, a fault, not in Auto, or no reading
+for five minutes). `/api/home`, `/api/health` and the connector's
+`get_home_state` carry `generator`. A reading older than five minutes is
+shown as "no reading since HH:MM", never as current. Out of Auto and
+stopped reads "will not start by itself".
+
+**Grid or generator.** The controller knows whether the engine is running.
+It does not measure the grid: mains voltage reads 0.0 V on all three phases
+with the house on grid power. Nor the load: 1.3 kWh over 33 engine hours.
+A test run therefore looks the same to it as an outage, so it does not
+replace the A/C-gateway fingerprint of 2026-12-13, it settles it
+(`refineSource` in `lib/powerwatch.ts`), using only a reading under 150
+seconds old:
+
+- engine stopped and Home Assistant answering: grid, at once;
+- engine running and every CoolMaster line unavailable: generator, at once;
+- engine running and the A/C has power: grid (a test run);
+- no fresh reading: the fingerprint alone, with its three-minute hold.
+
+This ends two limits recorded on 2026-12-13: a broken A/C gateway on grid
+power no longer reads as the generator (and no longer sheds the heating),
+and the way back no longer waits for Home Assistant to reload the gateway.
+
+**Seen on 2026-12-23, about 10:00 house time.** Engine stopped, Auto mode,
+the controller's mains light on, no alarms; battery 13.4 V, fuel 28.9 %,
+33.46 engine hours, 230 hours to the next service. The app's decoded values
+matched Datakom's own page figure for figure.
+
+**Not proven.**
+- Nothing here has been seen with the engine running. "Running" is RPM
+  above zero or alternator voltage above 50 V, read from the definition
+  file, not from a real run. The next outage or test run is the check.
+- What the controller's mains light means with no mains voltage measured is
+  not known, so nothing depends on it.
+- Not deployed when this was written. The reader needs Node 22 or later
+  for its WebSocket; on an older Node it logs one line and does nothing.
+  Railway's Node version was not checked.
+- It is Datakom's private interface and can change without notice. The
+  card then goes stale and the power reading falls back to the fingerprint.
+- The account cannot create users (it lacks Rainbow Scada's "firm manager"
+  right), so the app signs in as the owner's own user. A separate user for
+  the app would have to come from whoever administers the account.
+
+`tools/rainbow_probe.mjs` is the stand-alone version, for checking the
+link from a Mac: it reads the sign-in from the login keychain (service
+`rainbow-scada`) and prints every frame decoded.
+

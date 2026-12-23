@@ -461,6 +461,7 @@ export function createHouseMcpServer(caller: McpCaller): McpServer {
           floorHeatingRooms: wanted ? snap.floorHeatingRooms.filter((r) => r === wanted) : snap.floorHeatingRooms,
           floorModes: snap.floorModes,
           power: snap.power,
+          generator: snap.generator,
           roomSensors: wanted
             ? Object.fromEntries(Object.entries(snap.roomSensors).filter(([r]) => r === wanted))
             : snap.roomSensors,

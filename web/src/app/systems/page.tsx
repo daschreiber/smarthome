@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import NavBar from "../NavBar";
 import { appKeyHeaders } from "@/lib/appKey";
 import { systemSummary } from "@/lib/systemSummary";
+import GeneratorCard from "../GeneratorCard";
+import type { GeneratorStatus } from "@/lib/generator";
 import { BlindsIcon, BulbIcon, FlameIcon, SnowIcon } from "../icons";
 
 /** Systems index: one card per house-wide function, with live counts. */
@@ -21,12 +23,17 @@ interface UiDevice {
 
 export default function Systems() {
   const [devices, setDevices] = useState<UiDevice[]>([]);
+  const [generator, setGenerator] = useState<GeneratorStatus | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       const res = await fetch("/api/home", { headers: appKeyHeaders() });
       if (res.status === 401) { location.href = "/"; return; }
-      if (res.ok) setDevices(((await res.json()) as { devices: UiDevice[] }).devices);
+      if (res.ok) {
+        const out = (await res.json()) as { devices: UiDevice[]; generator?: GeneratorStatus };
+        setDevices(out.devices);
+        setGenerator(out.generator ?? null);
+      }
     } catch { /* next poll */ }
   }, []);
 
@@ -80,6 +87,7 @@ export default function Systems() {
             <span style={{ color: "var(--dim)", fontSize: 18 }}>›</span>
           </a>
         ))}
+        <GeneratorCard status={generator} />
       </div>
       <NavBar />
     </main>

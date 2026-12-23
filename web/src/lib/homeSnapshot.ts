@@ -13,6 +13,7 @@ import { deviceUnreachable, entityUnreachable } from "./reachability";
 import { levelEntityId, levelFromState, levelPowerState } from "./floorLevel";
 import { roomReadings } from "./roomSensors";
 import { powerStatus } from "./powerwatch";
+import { generatorStatus } from "./generator";
 
 /**
  * Full visible-device snapshot joined with live HA state — the one truth
@@ -477,6 +478,8 @@ export async function homeSnapshot(role: Role) {
     devices, role, floorHeatingRooms, floorModes, roomSensors,
     // Grid or generator, as inferred by lib/powerwatch.
     power: powerStatus(),
+    // The generator's own controller, read through Datakom's cloud (lib/generator).
+    generator: generatorStatus(),
     coverStateTrusted: process.env.COVER_STATE_TRUSTED === "1",
   };
 }

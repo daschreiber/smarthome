@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { haHealth } from "@/lib/ha";
 import { haWatchState } from "@/lib/hawatch";
 import { powerStatus } from "@/lib/powerwatch";
+import { generatorStatus } from "@/lib/generator";
 import { registry } from "@/lib/registry";
 import { authenticate } from "@/lib/auth";
 import { saunaConfigured, saunaStatus } from "@/lib/sauna";
@@ -63,6 +64,7 @@ export async function GET(req: NextRequest) {
       lastError: w.lastError,
     },
     power: powerStatus(),
+    generator: generatorStatus(),
     sauna,
     whiteNoise,
     devices: registry().devices.length,

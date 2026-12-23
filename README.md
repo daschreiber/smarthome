@@ -89,10 +89,14 @@ Deployed on Railway (branch `main` auto-deploys), installed as a PWA:
 - **Extras beyond Control4** — sauna (timer, watcher), Eight Sleep bed,
   white-noise/"Sleep sound" streaming with a sleep watcher, two Roborocks
   with per-room cleaning, Spotify on the Yamaha receivers, Away mode.
-- **Generator** — read-only status from the generator's own Datakom
-  controller, through Datakom's Rainbow Scada cloud: running or standing
-  by, mode, fuel, battery. It also settles the grid-or-generator reading
-  that drives load shedding. No start/stop from the app.
+- **Generator** — status from the generator's own Datakom controller,
+  through Datakom's Rainbow Scada cloud: what it is doing (standing by,
+  cranking, on load, cooling down), mode, fuel, battery, hours to service.
+  It also settles the grid-or-generator reading that drives load shedding.
+  Run / Auto / Stop from the card, on the front-door lock's security tier
+  (press-and-hold, account password for Run and Stop, no guests, flagged
+  audit) and out of reach of scenes, automations, the assistant and the
+  connector.
 - **Assistant** — "Ask the house" conversational control (Anthropic API),
   which only proposes typed actions the command layer validates.
 - **MCP server** — the same command layer offered to outside agents

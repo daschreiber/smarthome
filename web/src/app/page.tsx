@@ -12,7 +12,6 @@ import { readingText, type RoomReading } from "@/lib/roomReading";
 import ClimateCard from "./ClimateCard";
 import FloorLevelCard from "./FloorLevelCard";
 import GeneratorCard from "./GeneratorCard";
-import { generatorSummary } from "@/lib/generatorSummary";
 import type { GeneratorStatus } from "@/lib/generator";
 import type { HeatLevel } from "@/lib/commandRules";
 
@@ -798,15 +797,12 @@ export default function Page() {
             </div>
           )}
 
-          {/* The generator's own controller. Home shows it only when there is
-              something to know (running, a fault, not in Auto, or the link
-              down); Systems always shows it. */}
-          {generator && (() => {
-            const g = generatorSummary(generator);
-            return g && (g.running || g.attention) ? (
-              <div className="dev-list"><GeneratorCard status={generator} /></div>
-            ) : null;
-          })()}
+          {/* The generator's own controller, with its Run / Auto / Stop.
+              Always on Home once the sign-in is configured (owner looked for
+              it here, 2026-12-23); the card renders nothing until then. */}
+          {generator?.configured && (
+            <div className="dev-list"><GeneratorCard status={generator} /></div>
+          )}
 
           {favDevices.length > 0 && (
             <>

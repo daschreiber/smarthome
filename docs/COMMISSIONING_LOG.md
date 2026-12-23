@@ -4077,3 +4077,58 @@ matched Datakom's own page figure for figure.
 link from a Mac: it reads the sign-in from the login keychain (service
 `rainbow-scada`) and prints every frame decoded.
 
+## 2026-12-23 — Generator: Run, Auto and Stop from the app
+
+Owner request, the same day as the read-only entry above: "build the full
+control into the app so we can toggle the generator on/off/automatic."
+
+**What a button press is.** Datakom's page sends one message for each of
+its round buttons: `{"Request":"dev_click","did":<device>,"cls":"CTRL",
+"job":"BR"}` — `BT` Test, `BR` Run, `BS` Stop, `BA` Auto for this
+controller type (53762, the D-500; other types draw other buttons, so
+only a type listed in `BUTTONS` in `lib/generator.ts` can be commanded).
+The page refuses clicks under 1.7 s apart. `sendGeneratorCommand` is the
+only sender, over the link the reader already holds, and sends Run, Auto
+and Stop only. Test and the page's contactor switches are not sent.
+
+**The guard**, modelled on the front-door lock (`docs/YALE_LOCK_SETUP.md`):
+
+- `POST /api/generator` — guests refused; `confirm: true` required; Run
+  and Stop re-verify the account password and share the sign-in lockout;
+  Auto, the resting mode, needs only the hold. Every attempt, refused or
+  not, is a flagged audit line (`generator_run` / `_auto` / `_stop`).
+- The sender refuses rather than commands blind: no live link, no reading
+  within five minutes, an unknown controller type, or a press within five
+  seconds of the last.
+- It is not a registry device, so scenes, automations, the assistant and
+  the connector have no path to it. They can still read it.
+- The card: pick Run / Auto / Stop, read the warning, press and hold, then
+  the password for Run and Stop. Stop says what it means: in Stop the
+  generator will not start by itself in a power cut.
+
+**Confirmed means the controller said so.** The route waits up to 25 s
+for a frame newer than the press that shows the mode asked for. Otherwise
+it answers "sent" and the card says to check the reading in a minute.
+
+**More from the same packet.** The mode now comes from the controller's
+mode word (offset 103: 1 Stop, 2 Run, 4 Auto, 8 Test), the lights only as
+a fallback. The sequence step (offset 105, 0 "at rest" … 5 "cranking" …
+13 "on load" … 22 "cooling down") is the card's headline when it is doing
+something, and steps 6–23 count as engine running. Starts (offset 503: 75)
+and hours to service are read too. Also in the definition but not used:
+per-phase volts, amps, frequency and power, charge voltage, oil pressure
+and temperatures (no sensor on this unit), and 96 alarm bytes at 407.
+
+**Not proven.**
+
+- No `dev_click` had been sent to the real controller when this was
+  written. The message shape is read from Datakom's page, not observed on
+  the wire. The first real press is the test; do it standing by the
+  generator, with Auto first.
+- Whether the controller reports a mode change within 25 s. Frames arrive
+  about once a minute at rest; if a press does not prompt an early one,
+  honest presses will read "sent" and confirm on the next frame.
+- Whether Datakom answers a refused click with an `ErrCode` message, which
+  is what the route would pass on.
+- The account has Rainbow Scada's command right (access bit 2), read from
+  the sign-in reply; that it suffices for `dev_click` is untested.

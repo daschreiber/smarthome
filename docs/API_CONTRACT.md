@@ -167,6 +167,22 @@ also best-effort flips Eight Sleep's own away mode on both sides and
 reports it back as `bed: { synced, detail? }` (a cloud hiccup never
 blocks the house flag).
 
+### `GET | POST /api/generator`
+The generator, through its Datakom controller (`lib/generator`). GET:
+`{ configured, reading, stale, control }` — `reading` carries `mode`
+(auto/run/stop/test), `state` (the controller's own step), `engineRunning`,
+`fuelPercent`, `batteryVolts`, `runHours`, `hoursToService`, `starts`;
+`control` is true when this caller may command it and it can be commanded
+now. POST: `{ action: "run" | "auto" | "stop", confirm: true, password? }`
+on the lock's security tier — guests 403; no `confirm` 428; `run` and
+`stop` re-verify the account password (403, sharing the sign-in lockout,
+429); `auto` does not. Answers `{ status: "confirmed" | "sent", mode }` —
+"confirmed" only when the controller itself reports the new mode within
+25 s. 503 with no live link or fresh reading, 429 within 5 s of the last
+command, 502 if Datakom's service refuses. Every attempt is audited with
+`security: true`. Not a registry device: scenes, automations, the
+assistant and the connector cannot reach it.
+
 ### `GET | POST /api/timers`
 Auto-off timers (lights + underfloor heating; keep working in Away).
 POST `action`: `create` `{ deviceId, afterMinutes }`, `toggle`, `delete`
@@ -315,7 +331,7 @@ the ordinary session cookie / `x-app-key`, acting as that caller. Tools:
 `delete_timer` (the same stores as `/api/automations` and `/api/timers`;
 recurring automations are admin-only, everyone else schedules one-offs;
 timers are open to all; edit/delete under the ownership rule). Door locks are absent
-from it entirely; the sauna needs `confirm: true` and is never schedulable;
+from it entirely, and the generator can be read (`get_home_state`) but not commanded; the sauna needs `confirm: true` and is never schedulable;
 every action is audited with `via: "mcp"`. `GET` and `DELETE` answer 405.
 
 ### OAuth (the app as authorization server for `/api/mcp`)

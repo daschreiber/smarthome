@@ -57,6 +57,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "the generator is not available to guests" }, { status: 403 });
   }
   if (raw?.confirm !== true) {
+    // Refused, but still an attempt on the generator: it belongs in the trail.
+    log(false, { error: "no confirmation" });
     return NextResponse.json(
       { error: "confirmation required", detail: 're-send with "confirm": true to command the generator' },
       { status: 428 },

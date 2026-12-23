@@ -87,7 +87,7 @@ export default function Systems() {
             <span style={{ color: "var(--dim)", fontSize: 18 }}>›</span>
           </a>
         ))}
-        <GeneratorCard status={generator} />
+        <GeneratorCard status={generator} full />
       </div>
       <NavBar />
     </main>

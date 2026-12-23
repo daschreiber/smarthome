@@ -155,6 +155,12 @@ body {
 }
 .mode-row .mode-title { font-weight: 650; font-size: var(--fs-md); }
 .mode-row .mode-sub { font-size: var(--fs-xs); color: var(--dim); margin-top: 2px; }
+/* The A/C mode card and the generator card, side by side where there is room. */
+.mode-pair { display: grid; gap: 0 12px; }
+/* Generator: the same card, which opens a confirm row under itself. */
+.gen-row { flex-wrap: wrap; }
+.gen-row .gen-confirm { flex-basis: 100%; display: grid; gap: 8px; margin-top: 4px; }
+.onoff button.picked { box-shadow: inset 0 0 0 2px var(--accent); color: var(--ink); }
 
 /* Top-level page halves (e.g. Automations: "If → then" / "Time switches") —
    a size up from .section-label so the small uppercase room labels read as
@@ -357,6 +363,7 @@ body {
   .dev-list .hero { grid-column: 1 / -1; }
   .floors { max-width: 420px; }
   .mode-row { max-width: 420px; }
+  .mode-pair { grid-template-columns: repeat(2, minmax(0, 420px)); align-items: start; }
 }
 
 /* ---- Laptop / desktop ---- */

@@ -102,7 +102,10 @@ Deployed on Railway (branch `main` auto-deploys), installed as a PWA:
   unreachable with the engine not running, fuel falls under 25% and 15%,
   the generator is left out of Auto, its starter battery is low or its
   controller goes quiet, and when the front-door lock or keypad batteries
-  fall to 20% and 10%. Email needs `RESEND_API_KEY`.
+  fall to 20% and 10%. Email needs `RESEND_API_KEY`. With `PUSHOVER_APP`
+  and `PUSHOVER_USER` set, every alert also goes to the phone through
+  Pushover, and the urgent ones (generator alarm, house unreachable with
+  the engine stopped, fuel under 15%) repeat until acknowledged.
 - **Assistant** — "Ask the house" conversational control (Anthropic API),
   which only proposes typed actions the command layer validates.
 - **MCP server** — the same command layer offered to outside agents

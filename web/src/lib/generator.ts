@@ -252,7 +252,9 @@ export interface GeneratorStatus {
 export function generatorStatus(now: number = Date.now()): GeneratorStatus {
   const configured = generatorConfigured();
   try {
-    const reading = readJsonFile<GeneratorReading | null>(storePath(), null);
+    const saved = readJsonFile<GeneratorReading | null>(storePath(), null);
+    // A reading saved by an older build has no alarm list.
+    const reading = saved ? { ...saved, alarms: saved.alarms ?? [] } : null;
     const stale = !reading || now - Date.parse(reading.at) > STALE_MS;
     return { configured, reading, stale };
   } catch {

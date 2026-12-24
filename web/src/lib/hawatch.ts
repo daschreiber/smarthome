@@ -1,5 +1,6 @@
 import { haHealth } from "./ha";
 import { emailConfigured, sendEmail } from "./email";
+import { pushConfigured, sendPush } from "./push";
 import { listUsers } from "./users";
 import { callService } from "./ha";
 
@@ -125,20 +126,30 @@ export async function tickHaWatch(deps: HaWatchDeps = defaultDeps): Promise<void
   await deps.notify(`Home: the app can't reach the house (${minutes} min)`, text).catch(logNotifyFailure);
 }
 
-/** One email to every admin. Shared with lib/powerwatch; `tag` names the caller in the logs. */
-export async function notifyAdmins(subject: string, text: string, tag = "hawatch"): Promise<void> {
+/**
+ * One alert to the admins, on every channel that is set up: an email to
+ * each admin (Resend) and a phone notification (Pushover). `urgent` makes
+ * the phone one an emergency alert that repeats until acknowledged.
+ * Shared with lib/powerwatch and lib/alertwatch; `tag` names the caller in
+ * the logs. A channel that is not configured or fails never stops the other.
+ */
+export async function notifyAdmins(subject: string, text: string, tag = "hawatch", urgent = false): Promise<void> {
   const to = listUsers().filter((u) => u.role === "admin").map((u) => u.email);
-  if (to.length === 0) {
-    console.error(`[${tag}] no admin users to alert; ${subject}`);
-    return;
-  }
-  if (!emailConfigured()) {
+  const email = emailConfigured() && to.length > 0;
+  const push = pushConfigured();
+  if (!email && !push) {
     // The one line that will be there when someone finally reads the logs.
-    console.error(`[${tag}] RESEND_API_KEY not set — cannot email ${to.join(", ")}: ${subject}`);
+    console.error(
+      `[${tag}] no alert channel (RESEND_API_KEY with an admin user, or PUSHOVER_APP and PUSHOVER_USER) — not sent: ${subject}`,
+    );
     return;
   }
-  const sent = await sendEmail(to, subject, text);
-  if (!sent) console.error(`[${tag}] alert email failed: ${subject}`);
+  const [mailed, pushed] = await Promise.all([
+    email ? sendEmail(to, subject, text) : null,
+    push ? sendPush(subject.replace(/^Home: /, "Home — "), text, urgent) : null,
+  ]);
+  if (mailed === false) console.error(`[${tag}] alert email failed: ${subject}`);
+  if (pushed === false) console.error(`[${tag}] alert push failed: ${subject}`);
 }
 
 function logNotifyFailure(err: unknown): void {

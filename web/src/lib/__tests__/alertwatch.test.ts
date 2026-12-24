@@ -175,6 +175,25 @@ describe("lockBatteries", () => {
   });
 });
 
+describe("urgency", () => {
+  const urgentKeys = (inp: AlertInput) =>
+    evaluateAlerts(conditions(inp, T0 + 5 * MIN), { rules: {} }, T0 + 5 * MIN).send;
+  it("an alarm and very low fuel are urgent; low fuel is not", () => {
+    const out = evaluateAlerts(
+      conditions(input({ generator: gen({ condition: "alarm", fuelPercent: 10 }) }), T0), EMPTY, T0,
+    ).send;
+    expect(Object.fromEntries(out.map((n) => [n.key, n.urgent]))).toEqual({
+      gen_alarm: true, gen_fuel_low: false, gen_fuel_critical: true,
+    });
+    expect(urgentKeys(input())).toEqual([]);
+  });
+  it("the note that an alarm cleared is not urgent", () => {
+    const first = evaluateAlerts(conditions(input({ generator: gen({ condition: "alarm" }) }), T0), EMPTY, T0);
+    const after = evaluateAlerts(conditions(input(), T0 + MIN), first.next, T0 + MIN).send;
+    expect(after.map((n) => [n.key, n.urgent])).toEqual([["gen_alarm", false]]);
+  });
+});
+
 describe("tickAlertwatch", () => {
   function deps(over: Partial<AlertwatchDeps>, store: { st: AlertwatchState }, mail: string[], house: string[]): AlertwatchDeps {
     return {

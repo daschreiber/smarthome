@@ -116,6 +116,11 @@ describe("generatorStatus / engineRunningNow", () => {
     expect(generatorStatus(T0)).toEqual({ configured: true, reading: null, stale: true });
     expect(engineRunningNow(T0)).toBeNull();
   });
+  it("a reading saved by an older build gets an empty alarm list", () => {
+    const { alarms: _dropped, ...old } = reading;
+    save(old as GeneratorReading);
+    expect(generatorStatus(T0).reading?.alarms).toEqual([]);
+  });
   it("a reading goes stale after STALE_MS, and stops counting for the power source sooner", () => {
     save(reading);
     expect(generatorStatus(T0 + STALE_MS).stale).toBe(false);

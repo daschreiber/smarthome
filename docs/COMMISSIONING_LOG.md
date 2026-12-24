@@ -4182,3 +4182,25 @@ lock 81%, keypad 50%.
   any reading with the engine running. The offsets are from Datakom's
   definition file; the next outage or a test run is the check.
 - Readings arrive about once a minute, so that is the floor on speed.
+
+
+## 2026-12-24 — Alerts reach the phone: Pushover
+
+Owner chose Pushover over SMS and WhatsApp as the loud channel.
+
+- `lib/push.ts` posts to Pushover when `PUSHOVER_APP` and `PUSHOVER_USER`
+  are set. `notifyAdmins` (lib/hawatch) now sends on every channel that is
+  set up, email and phone independently; one failing or missing does not
+  stop the other. With neither, the alert is one log line, as before.
+- Every alert from hawatch, powerwatch and alertwatch goes to the phone at
+  normal priority. Three are urgent and go at Pushover's emergency
+  priority (sounds through silent mode, repeats every 60 s for up to an
+  hour until acknowledged): generator alarm, house unreachable with the
+  engine not running, fuel under 15%. "Cleared" notes are never urgent.
+- Fixed from the first alerts deploy: the first tick after the deploy
+  failed once (`alertwatch tick failed: TypeError`) because the generator
+  reading on disk had been saved by the previous build, without an alarm
+  list. `generatorStatus` now gives such a reading an empty list.
+
+**Not verified.** No push has been sent to a real phone; the form is
+checked against Pushover's documented fields in tests only.

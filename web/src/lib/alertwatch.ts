@@ -22,7 +22,8 @@ import { readJsonFile, writeJsonFile } from "./store";
  * so a lost link neither raises nor clears what it cannot see. Levels
  * (fuel, batteries) have a gap between "bad" and "fine" for the same reason.
  *
- * Alerts go by email to the admins (lib/hawatch `notifyAdmins`), the one
+ * Alerts go to the admins by email and phone (lib/hawatch `notifyAdmins`;
+ * the urgent ones as a repeating Pushover emergency alert), the one
  * road that does not need the house, and as a persistent notification in
  * Home Assistant when it answers. Without RESEND_API_KEY the email is a
  * log line only.
@@ -56,6 +57,8 @@ export interface Condition {
   text: string;
   /** Sent when an alerted condition is fine again; omit for no note. */
   cleared?: string;
+  /** Worth waking someone: the phone alert repeats until acknowledged. */
+  urgent?: boolean;
 }
 
 export interface AlertwatchState {
@@ -111,6 +114,7 @@ export function conditions(input: AlertInput, now: number): Condition[] {
         `The generator's controller is in alarm${names ? `: ${names}` : ""}. In alarm it will not run until someone ` +
         `clears the fault at the controller. If the grid is down, the house has no backup.` + reported,
       cleared: "Home: generator alarm cleared",
+      urgent: true,
     });
 
     const down = input.houseDownSince;
@@ -122,6 +126,7 @@ export function conditions(input: AlertInput, now: number): Condition[] {
       bad: down == null ? false : r ? r.engineRunning === false : null,
       holdMs: HOLD.noStart,
       subject: "Home: can't reach the house, and the generator is not running",
+      urgent: true,
       text:
         `The app has not reached the house since ${stamp(down ?? now)}, and the generator's controller, which ` +
         `reports over its own mobile link, says the engine is not running.\n\n` +
@@ -141,6 +146,7 @@ export function conditions(input: AlertInput, now: number): Condition[] {
       bad: below(r?.fuelPercent, FUEL_CRITICAL, LEVEL_GAP),
       holdMs: HOLD.level,
       subject: `Home: generator fuel is very low (${fmt(r?.fuelPercent)}%)`,
+      urgent: true,
       text:
         `The generator's tank reads ${fmt(r?.fuelPercent)}%, under ${FUEL_CRITICAL}%. It may not carry the house ` +
         `through a long power cut.` + reported,
@@ -211,6 +217,7 @@ export interface Outgoing {
   key: string;
   subject: string;
   text: string;
+  urgent: boolean;
 }
 
 /** Pure decision: which notes go out this tick, and the state after. */
@@ -233,7 +240,7 @@ export function evaluateAlerts(
       }
       if (!rules[c.key].alertedAt && now - Date.parse(badSince) >= c.holdMs) {
         rules[c.key] = { badSince, alertedAt: new Date(now).toISOString() };
-        send.push({ key: c.key, subject: c.subject, text: c.text });
+        send.push({ key: c.key, subject: c.subject, text: c.text, urgent: c.urgent === true });
         changed = true;
       }
     } else if (rule) {
@@ -242,6 +249,7 @@ export function evaluateAlerts(
           key: c.key,
           subject: c.cleared,
           text: `This follows the alert sent at ${stamp(Date.parse(rule.alertedAt))}. Nothing to do.`,
+          urgent: false,
         });
       }
       delete rules[c.key];
@@ -304,7 +312,7 @@ export interface AlertwatchDeps {
   houseDownSince: () => number | null;
   /** null when Home Assistant does not answer: battery rules then see nothing. */
   batteries: () => Promise<Battery[] | null>;
-  notify: (subject: string, text: string) => Promise<void>;
+  notify: (subject: string, text: string, urgent: boolean) => Promise<void>;
   notifyHouse: (key: string, title: string, message: string) => Promise<void>;
   load: () => AlertwatchState;
   save: (st: AlertwatchState) => void;
@@ -323,7 +331,7 @@ const defaultDeps: AlertwatchDeps = {
       return null;
     }
   },
-  notify: (subject, text) => notifyAdmins(subject, text, "alertwatch"),
+  notify: (subject, text, urgent) => notifyAdmins(subject, text, "alertwatch", urgent),
   notifyHouse: (key, title, message) =>
     callService("persistent_notification", "create", {
       title, message, notification_id: `smarthome_alert_${key.replace(/[^a-z0-9_]/gi, "_")}`,
@@ -360,7 +368,7 @@ export async function tickAlertwatch(deps: AlertwatchDeps = defaultDeps): Promis
     if (next !== st) deps.save(next);
     for (const note of send) {
       console.log(`[alertwatch] ${note.key}: ${note.subject}`);
-      await deps.notify(note.subject, note.text).catch(logFailure);
+      await deps.notify(note.subject, note.text, note.urgent).catch(logFailure);
       await deps
         .notifyHouse(note.key, note.subject.replace(/^Home: /, "").replace(/^./, (c) => c.toUpperCase()), note.text)
         .catch(() => { /* the house may be the thing that is down */ });

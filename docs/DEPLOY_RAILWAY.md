@@ -70,6 +70,8 @@ network-scoped, only the login restriction was.
    | `GOOGLE_CLIENT_SECRET` | optional — pairs with `GOOGLE_CLIENT_ID`. Google only proves identity; access still requires the email to be on the app's user list |
    | `RESEND_API_KEY` | optional — enables every email the app sends (resend.com): password resets, and the alerts from `lib/hawatch`, `lib/powerwatch` and `lib/alertwatch` (house unreachable, on the generator, generator alarm / fuel / not in Auto, lock batteries). Without it each alert is only a log line |
    | `EMAIL_FROM` | optional — sender for the app's emails, needs a verified domain on Resend. Without it Resend's test sender is used, which delivers only to the Resend account's own address |
+   | `PUSHOVER_APP` | optional — the API key of a Pushover application (pushover.net). With `PUSHOVER_USER`, every admin alert also goes to the phone; urgent ones as an emergency alert that sounds through silent mode and repeats every minute for up to an hour until acknowledged |
+   | `PUSHOVER_USER` | optional — the Pushover user key to alert, or a group key to reach several phones |
    | `AWAY_PATH` | `/data/away.json` — the Away switch's state file |
    | `HOLIDAYS_PATH` | optional — the Jewish-holiday switches (which Yom Tov days follow Shabbat, owner-added dates) default to `/data/holidays.json` whenever the volume is mounted |
    | `GYMWATCH_PATH` | optional — the Gym TV follower's state file defaults to `/data/gymwatch.json` whenever the volume is mounted (Gym TV mirrors the gym lights' on/off edges; toggle on the Automations screen) |

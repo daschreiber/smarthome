@@ -97,6 +97,12 @@ Deployed on Railway (branch `main` auto-deploys), installed as a PWA:
   (press-and-hold, account password for Run and Stop, no guests, flagged
   audit) and out of reach of scenes, automations, the assistant and the
   connector.
+- **Alerts** — one email to the admins, and a note in Home Assistant, when
+  the generator is in alarm (by name, e.g. a failed start), the house is
+  unreachable with the engine not running, fuel falls under 25% and 15%,
+  the generator is left out of Auto, its starter battery is low or its
+  controller goes quiet, and when the front-door lock or keypad batteries
+  fall to 20% and 10%. Email needs `RESEND_API_KEY`.
 - **Assistant** — "Ask the house" conversational control (Anthropic API),
   which only proposes typed actions the command layer validates.
 - **MCP server** — the same command layer offered to outside agents

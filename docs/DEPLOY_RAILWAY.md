@@ -68,8 +68,8 @@ network-scoped, only the login restriction was.
    | `ANTHROPIC_API_KEY` | optional — enables the "Ask the house" conversational assistant (console.anthropic.com → API keys); without it the chat screen shows a friendly "not configured" message |
    | `GOOGLE_CLIENT_ID` | optional — enables "Continue with Google" on the sign-in screen (Google Cloud Console → OAuth client, redirect URI `<APP_BASE_URL>/api/auth/google/callback`) |
    | `GOOGLE_CLIENT_SECRET` | optional — pairs with `GOOGLE_CLIENT_ID`. Google only proves identity; access still requires the email to be on the app's user list |
-   | `RESEND_API_KEY` | optional — enables password-reset emails (resend.com) |
-   | `EMAIL_FROM` | optional — sender for reset emails, needs a verified domain on Resend |
+   | `RESEND_API_KEY` | optional — enables every email the app sends (resend.com): password resets, and the alerts from `lib/hawatch`, `lib/powerwatch` and `lib/alertwatch` (house unreachable, on the generator, generator alarm / fuel / not in Auto, lock batteries). Without it each alert is only a log line |
+   | `EMAIL_FROM` | optional — sender for the app's emails, needs a verified domain on Resend. Without it Resend's test sender is used, which delivers only to the Resend account's own address |
    | `AWAY_PATH` | `/data/away.json` — the Away switch's state file |
    | `HOLIDAYS_PATH` | optional — the Jewish-holiday switches (which Yom Tov days follow Shabbat, owner-added dates) default to `/data/holidays.json` whenever the volume is mounted |
    | `GYMWATCH_PATH` | optional — the Gym TV follower's state file defaults to `/data/gymwatch.json` whenever the volume is mounted (Gym TV mirrors the gym lights' on/off edges; toggle on the Automations screen) |

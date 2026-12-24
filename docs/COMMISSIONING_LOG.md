@@ -4132,3 +4132,53 @@ and temperatures (no sensor on this unit), and 96 alarm bytes at 407.
   is what the route would pass on.
 - The account has Rainbow Scada's command right (access bit 2), read from
   the sign-in reply; that it suffices for `dev_click` is untested.
+
+
+## 2026-12-23 — Alerts: generator trouble, fuel, and the lock's batteries
+
+Owner request: know when power has dropped, whether the generator failed
+to start or needs fuel, and when the front-door lock is low on power.
+
+**What was already there, and why nobody heard it.** `lib/hawatch`
+("the app can't reach the house") and `lib/powerwatch` ("probably running
+on the generator") both email the admins through Resend. Production has
+never had `RESEND_API_KEY`, so each alert became a log line: four on
+2026-12-20 alone (house unreachable 13:54 UTC, back 14:37, on the
+generator 14:41, grid restored 15:16). **Until the key is set on Railway,
+nothing below reaches a person either.**
+
+**New: `lib/alertwatch.ts`**, on the scheduler tick after the generator
+reading and the power source. Each rule is bad / fine / unknown per tick,
+must stay bad for its hold, and alerts once; "unknown" changes nothing.
+
+| Rule | Bad when | Hold |
+| --- | --- | --- |
+| Generator alarm | controller condition is alarm; the note names the alarms | none |
+| Did not start | Home Assistant unreachable and a fresh reading says engine not running | 3 min |
+| Fuel low / very low | under 25% / under 15% (re-arms 5 points above) | none |
+| Not in Auto | mode is not Auto and the engine is stopped | 10 min |
+| Starter battery | under 11.8 V (fine again at 12.2 V) | 10 min |
+| Controller quiet | no reading within five minutes | 15 min |
+| Lock / keypad battery | at or under 20%, and again at or under 10% | none |
+
+Alarm, not-in-Auto and controller-quiet also send a note when they clear.
+State is `alertwatch.json` on the volume (`ALERTWATCH_PATH` to override),
+so a redeploy does not repeat an alert.
+
+**Alarm names** come from the packet itself: 96 bytes of text at offset
+407, names separated by "|" (`alarms` on the reading).
+
+**Lock batteries** are the lock's own sensor (the map's `battery_entity`)
+and its keypad's, `sensor.<lock>_keypad_battery`. At the time of writing:
+lock 81%, keypad 50%.
+
+**Limits.**
+
+- "Did not start" cannot tell a power cut from an internet fault with the
+  grid up: the controller does not measure the grid, so both look like
+  "house unreachable, engine stopped". The note says so. A controller
+  alarm is the unambiguous signal.
+- Not seen for real: an alarm frame, the alarm text with a name in it, or
+  any reading with the engine running. The offsets are from Datakom's
+  definition file; the next outage or a test run is the check.
+- Readings arrive about once a minute, so that is the floor on speed.

@@ -68,7 +68,7 @@ describe("decodeFrame", () => {
       at: new Date(T0).toISOString(),
       deviceId: 12945, name: "Daniel Schreiber", model: "DK0CD500",
       condition: "normal", engineRunning: false, mainsLight: true, gensetLight: false, mode: "auto",
-      stateCode: 0, state: "at rest", controllable: true, starts: 75,
+      stateCode: 0, state: "at rest", controllable: true, starts: 75, alarms: [],
       rpm: 0, gensetVolts: 0, batteryVolts: 13.43, fuelPercent: 28.9, runHours: 33.46, hoursToService: 230.21,
     } satisfies GeneratorReading);
   });
@@ -179,6 +179,20 @@ describe("mode, step and what can be commanded", () => {
     const p = Buffer.from(PACKET, "hex");
     p.writeUInt16LE(53505, 9);
     expect(decodeFrame(frame({ packet: p }), T0)?.controllable).toBe(false);
+  });
+});
+
+describe("alarm names", () => {
+  it("the real packet has none", () => {
+    expect(decodeFrame(frame(), T0)?.alarms).toEqual([]);
+  });
+  it("names are read from the packet's alarm text", () => {
+    const p = Buffer.from(PACKET, "hex");
+    p.fill(0x20, 407, 503);
+    p.write("Fail To Start|Low Fuel Level|", 407, "latin1");
+    expect(decodeFrame(frame({ packet: p, clr: 5 }), T0)).toMatchObject({
+      condition: "alarm", alarms: ["Fail To Start", "Low Fuel Level"],
+    });
   });
 });
 

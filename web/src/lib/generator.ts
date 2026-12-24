@@ -71,6 +71,8 @@ export interface GeneratorReading {
   controllable: boolean;
   /** Engine starts counted by the controller. */
   starts: number | null;
+  /** The controller's active alarms and warnings, in its own words; empty when none or unknown. */
+  alarms: string[];
   rpm: number | null;
   gensetVolts: number | null;
   batteryVolts: number | null;
@@ -124,6 +126,20 @@ const MODELS: Record<string, Record<
     hoursToService: [515, 4, 100],
   },
 };
+
+/** Where each model's packet carries its active alarm names: text, "|" between names. */
+const ALARM_TEXT: Record<string, [offset: number, bytes: number]> = { DK0CD500: [407, 96] };
+
+function alarmNames(buf: Uint8Array, model: string): string[] {
+  const at = ALARM_TEXT[model];
+  if (!at || buf.length < AT.packet + at[0] + at[1]) return [];
+  let text = "";
+  for (let i = 0; i < at[1]; i++) {
+    const c = buf[AT.packet + at[0] + i];
+    text += c >= 32 && c < 127 ? String.fromCharCode(c) : " ";
+  }
+  return text.split("|").map((n) => n.trim()).filter((n) => n.length > 1);
+}
 
 /** The controller's mode word (the page's GensetModes). */
 const MODE_BY_CODE: Record<number, GeneratorMode> = { 1: "stop", 2: "run", 4: "auto", 8: "test" };
@@ -201,6 +217,7 @@ export function decodeFrame(buf: Uint8Array, now: number): GeneratorReading | nu
     state: stateCode !== null ? STATES[stateCode] ?? null : null,
     controllable: !!map && deviceType in BUTTONS,
     starts: num("starts"),
+    alarms: alarmNames(buf, model),
     rpm, gensetVolts,
     batteryVolts: num("batteryVolts"),
     fuelPercent: num("fuelPercent"),

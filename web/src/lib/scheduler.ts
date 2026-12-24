@@ -8,6 +8,7 @@ import { dueTimers, listTimers } from "./timers";
 import { tickRetiredwatch } from "./retiredwatch";
 import { tickGymwatch } from "./gymwatch";
 import { tickSteamwatch } from "./steamwatch";
+import { tickAlertwatch } from "./alertwatch";
 import { tickPowerwatch } from "./powerwatch";
 import { tickGenerator } from "./generator";
 import { tickLiftwatch } from "./liftwatch";
@@ -153,6 +154,13 @@ export async function tick(): Promise<void> {
     await tickPowerwatch();
   } catch (err) {
     console.error("[scheduler] powerwatch tick failed:", err);
+  }
+  // After the generator reading and the power source are settled for this
+  // tick: alerts on what they and the lock's batteries show (lib/alertwatch).
+  try {
+    await tickAlertwatch();
+  } catch (err) {
+    console.error("[scheduler] alertwatch tick failed:", err);
   }
   // Last, and alone: is the house there at all? Fifteen minutes of "no"
   // becomes one email (lib/hawatch) — the 2026-12-11 morning nobody heard

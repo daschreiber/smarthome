@@ -4204,3 +4204,14 @@ Owner chose Pushover over SMS and WhatsApp as the loud channel.
 
 **Not verified.** No push has been sent to a real phone; the form is
 checked against Pushover's documented fields in tests only.
+
+## 2026-12-24 — "Send test alert"
+
+Resend and Pushover keys went onto Railway today, and nothing proved
+either road until a real fault. Systems now has an Alerts row, admins
+only, with a "Send test" button: `POST /api/alerts/test` sends one
+ordinary (not urgent) alert through `alertAdmins` and answers per
+channel: sent, failed, or not set up. At most one a minute; each is an
+audit line (`test_alert`).
+
+**Not verified.** No test alert has been sent from the live app yet.

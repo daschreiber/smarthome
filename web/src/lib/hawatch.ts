@@ -134,22 +134,34 @@ export async function tickHaWatch(deps: HaWatchDeps = defaultDeps): Promise<void
  * the logs. A channel that is not configured or fails never stops the other.
  */
 export async function notifyAdmins(subject: string, text: string, tag = "hawatch", urgent = false): Promise<void> {
-  const to = listUsers().filter((u) => u.role === "admin").map((u) => u.email);
-  const email = emailConfigured() && to.length > 0;
-  const push = pushConfigured();
-  if (!email && !push) {
+  const r = await alertAdmins(subject, text, urgent);
+  if (r.email === "off" && r.push === "off") {
     // The one line that will be there when someone finally reads the logs.
     console.error(
       `[${tag}] no alert channel (RESEND_API_KEY with an admin user, or PUSHOVER_APP and PUSHOVER_USER) — not sent: ${subject}`,
     );
     return;
   }
+  if (r.email === "failed") console.error(`[${tag}] alert email failed: ${subject}`);
+  if (r.push === "failed") console.error(`[${tag}] alert push failed: ${subject}`);
+}
+
+export type ChannelResult = "sent" | "failed" | "off";
+
+/** The sending behind `notifyAdmins`, reporting what each channel did.
+ *  "off" = not set up (for email: no key, or no admin user to write to). */
+export async function alertAdmins(
+  subject: string, text: string, urgent = false,
+): Promise<{ email: ChannelResult; push: ChannelResult }> {
+  const to = listUsers().filter((u) => u.role === "admin").map((u) => u.email);
+  const email = emailConfigured() && to.length > 0;
+  const push = pushConfigured();
   const [mailed, pushed] = await Promise.all([
     email ? sendEmail(to, subject, text) : null,
     push ? sendPush(subject.replace(/^Home: /, "Home — "), text, urgent) : null,
   ]);
-  if (mailed === false) console.error(`[${tag}] alert email failed: ${subject}`);
-  if (pushed === false) console.error(`[${tag}] alert push failed: ${subject}`);
+  const word = (v: boolean | null): ChannelResult => (v === null ? "off" : v ? "sent" : "failed");
+  return { email: word(mailed), push: word(pushed) };
 }
 
 function logNotifyFailure(err: unknown): void {
@@ -163,4 +175,20 @@ function stamp(ms: number): string {
   } catch {
     return new Date(ms).toISOString();
   }
+}
+
+/** "Send test alert" is rationed: it lands on every admin's phone. */
+const TEST_GAP_MS = 60_000;
+let lastTestAt = 0;
+
+/** True, and the clock restarts, when a test alert may go out now. */
+export function claimTestAlert(now: number): boolean {
+  if (now - lastTestAt < TEST_GAP_MS) return false;
+  lastTestAt = now;
+  return true;
+}
+
+/** Tests only. */
+export function _resetTestAlert(): void {
+  lastTestAt = 0;
 }

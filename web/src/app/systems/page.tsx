@@ -5,6 +5,7 @@ import NavBar from "../NavBar";
 import { appKeyHeaders } from "@/lib/appKey";
 import { systemSummary } from "@/lib/systemSummary";
 import GeneratorCard from "../GeneratorCard";
+import TestAlertButton from "../TestAlertButton";
 import type { GeneratorStatus } from "@/lib/generator";
 import { BlindsIcon, BulbIcon, FlameIcon, SnowIcon } from "../icons";
 
@@ -24,15 +25,17 @@ interface UiDevice {
 export default function Systems() {
   const [devices, setDevices] = useState<UiDevice[]>([]);
   const [generator, setGenerator] = useState<GeneratorStatus | null>(null);
+  const [admin, setAdmin] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const res = await fetch("/api/home", { headers: appKeyHeaders() });
       if (res.status === 401) { location.href = "/"; return; }
       if (res.ok) {
-        const out = (await res.json()) as { devices: UiDevice[]; generator?: GeneratorStatus };
+        const out = (await res.json()) as { devices: UiDevice[]; generator?: GeneratorStatus; role?: string };
         setDevices(out.devices);
         setGenerator(out.generator ?? null);
+        setAdmin(out.role === "admin");
       }
     } catch { /* next poll */ }
   }, []);
@@ -88,6 +91,7 @@ export default function Systems() {
           </a>
         ))}
         <GeneratorCard status={generator} full />
+        {admin && <TestAlertButton />}
       </div>
       <NavBar />
     </main>

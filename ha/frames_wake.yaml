@@ -1,5 +1,5 @@
 # Waking the floor-6 Frames from Home Assistant. A copy, for the record, of
-# five automations that live in /config/automations.yaml on the Green (made
+# six automations that live in /config/automations.yaml on the Green (made
 # through Home Assistant's automation config API, ids below). To restore
 # one, paste it into Settings -> Automations -> Edit in YAML.
 #
@@ -24,6 +24,14 @@
 #    yet seen: these two wake by packet within five seconds, and when off
 #    they do not answer on the network at all ("unreachable", no key).
 #    Need shell_command.frame_power_dining_left / _middle.
+# 5. frames_middle_back_on (2026-12-30): a stopgap. Since 27 Dec Dining
+#    Middle switches itself off four hours after it comes on, by a timer of
+#    its own (no command from the house; Left and Right stay on). When it
+#    has been off for a minute while Left and Right are both on, turn it on
+#    again (1 and 4 above do the waking) and put it back in art. A Night
+#    press takes all three off together, so the condition fails. Remove once
+#    the set's own timer is found and switched off.
+#    Needs shell_command.frame_art_dining_middle (ha/artframes_keypad.yaml).
 
 - id: frames_wake_on_lan
   alias: "Frames: wake over the network when Home Assistant is asked to turn one on"
@@ -139,3 +147,34 @@
           target: { entity_id: remote.middle_32_qe32ls03cbuxil }
           data: { command: ["KEY_POWER"] }
     - delay: { seconds: 30 }
+
+- id: frames_middle_back_on
+  alias: "Frames: bring Dining Middle back when it goes off while Left and Right stay on"
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: media_player.middle_32_qe32ls03cbuxil
+      to: "off"
+      for: { minutes: 1 }
+  conditions:
+    - { condition: state, entity_id: media_player.left_32_qe32ls03cbuxil, state: "on" }
+    - { condition: state, entity_id: media_player.right_32_qe32ls03cbuxil, state: "on" }
+  actions:
+    - repeat:
+        count: 2
+        sequence:
+          - if:
+              - { condition: state, entity_id: media_player.middle_32_qe32ls03cbuxil, state: "off" }
+            then:
+              - action: media_player.turn_on
+                target: { entity_id: media_player.middle_32_qe32ls03cbuxil }
+                continue_on_error: true
+              - delay: { seconds: 45 }
+    - repeat:
+        count: 2
+        sequence:
+          - action: shell_command.frame_art_dining_middle
+            response_variable: art_answer
+            continue_on_error: true
+          - delay: { seconds: 25 }
